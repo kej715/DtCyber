@@ -52,7 +52,7 @@
 **  Private Constants
 **  -----------------
 */
-#define MaxNpuIdleTime             750000 // 0.75 seconds
+#define MaxNpuIdleTime             500000 // 0.5 seconds
 
 /*
 **  Function codes.
@@ -116,7 +116,8 @@
 #define OrdInitRequestAck          6
 
 #define OrdShiftType               8
-#define OrdMaskValue               0x0FF
+#define OrdMaskType                0x007
+#define OrdMaskValue               0x0ff
 
 /*
 **  Misc constants.
@@ -554,7 +555,7 @@ static void *npuThread(void *param)
         */
         if (npu->isOrderReady)
             {
-            orderType         = (npu->regOrder >> OrdShiftType) & Mask3;
+            orderType         = (npu->regOrder >> OrdShiftType) & OrdMaskType;
             orderValue        = (u8)(npu->regOrder & OrdMaskValue);
             npu->isOrderReady = FALSE;
 
@@ -700,7 +701,6 @@ static FcStatus npuHipFunc(PpWord funcCode)
 #if DEBUG
         fputs(" FUNC not implemented & declined", netDevice->log);
 #endif
-
         return FcDeclined;
 
     case FcNpuInCouplerStatus:
@@ -938,7 +938,7 @@ static void npuHipIo(void)
         if (activeChannel->full)
             {
             npu->regOrder = activeChannel->data;
-            switch ((npu->regOrder >> OrdShiftType) & Mask3)
+            switch ((npu->regOrder >> OrdShiftType) & OrdMaskType)
                 {
             default:
                 break;
@@ -1251,7 +1251,7 @@ static char *npuHipOrder2String(PpWord orderCode)
         ""
         };
 
-    return orderStr[(orderCode >> OrdShiftType) & Mask3];
+    return orderStr[(orderCode >> OrdShiftType) & OrdMaskType];
     }
 
 #endif
