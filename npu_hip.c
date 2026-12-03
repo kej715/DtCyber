@@ -156,8 +156,9 @@ typedef struct npuParam
     PpWord    regCouplerStatus;
     PpWord    regNpuStatus;
     PpWord    regOrder;
-    bool      isOrderReady;
     u8        initCount;
+    bool      isRegOrder;
+    u8        regLevel;
     u64       lastCommandTime;
     u8        hipRequest;
 #define          HipReqNone           0
@@ -178,7 +179,7 @@ static FcStatus npuHipFunc(PpWord funcCode);
 static void npuHipIo(void);
 static void npuHipActivate(void);
 static void npuHipDisconnect(void);
-static void npuHipIndicateUplineBlock(u8 *block, u16 numBytes);
+static void npuHipIndicateUplineBlock(NpuParam *npu, u8 *block, u16 numBytes);
 static PpWord npuHipReadNpuStatus(NpuParam *npu);
 static void npuHipSetNpuStatus(NpuParam *npu, PpWord status);
 
@@ -326,22 +327,6 @@ void npuInit(u8 eqNo, u8 unitNo, u8 channelNo, char *deviceName)
     }
 
 /*--------------------------------------------------------------------------
-**  Purpose:        Process completion of downline block transfer.
-**
-**  Parameters:     Name        Description.
-**
-**  Returns:        Nothing
-**
-**------------------------------------------------------------------------*/
-void npuHipNotifyDownlineCopied(void)
-    {
-    NpuParam *npu;
-
-    npu = (NpuParam *)netDevice->devDependent;
-    npuHipSetNpuStatus(npu, StNpuReadyOutput);
-    }
-
-/*--------------------------------------------------------------------------
 **  Purpose:        Initiate trasnfer of downline block.
 **
 **  Parameters:     Name        Description.
@@ -397,8 +382,6 @@ bool npuHipStartUplineTransfer(NpuBuffer *bp)
 #endif
         return FALSE;
         }
-
-    npuHipIndicateUplineBlock(bp->data, bp->numBytes);
 
     return TRUE;
     }
@@ -505,8 +488,6 @@ static void *npuThread(void *param)
     ChIoBuffer  *bp;
     u8          byte;
     NpuParam    *npu;
-    PpWord      orderType;
-    u8          orderValue;
     u8          prio;
 
     /*
@@ -551,23 +532,12 @@ static void *npuThread(void *param)
             }
 
         /*
-        **  Process downline order, if any
+        **  Process downline regulation order, if any
         */
-        if (npu->isOrderReady)
+        if (npu->isRegOrder)
             {
-            orderType         = (npu->regOrder >> OrdShiftType) & OrdMaskType;
-            orderValue        = (u8)(npu->regOrder & OrdMaskValue);
-            npu->isOrderReady = FALSE;
-
-            switch (orderType)
-                {
-            default:
-                break;
-
-            case OrdRegulationLvlChange:
-                npuSvmNotifyHostRegulation(orderValue);
-                break;
-                }
+            npuSvmNotifyHostRegulation(npu->regLevel);
+            npu->isRegOrder = FALSE;
             }
 
         /*
@@ -625,6 +595,7 @@ static void *npuThread(void *param)
                 {
             case HipReqNotifyUpline:
 #if DEBUG
+                npuLogFlush(netDevice->log, npu);
                 fputs("Notify upline block sent", netDevice->log);
 #endif
                 npuBipNotifyUplineSent();
@@ -639,15 +610,11 @@ static void *npuThread(void *param)
             }
 
         /*
-        **  Process upline block, if any
+        **  Process pending upline block, if any
         */
         if (netDevice->uplineData.isReady == FALSE)
             {
             npuBipTryUplineBlock();
-            }
-        else if (npu->state == StHipIdle && (npu->regCouplerStatus & StCplrStatusLoaded) == 0 && netDevice->uplineData.offset == 0)
-            {
-            npuHipIndicateUplineBlock(netDevice->uplineData.data, netDevice->uplineData.numBytes);
             }
 
         /*
@@ -724,17 +691,24 @@ static FcStatus npuHipFunc(PpWord funcCode)
             break;
 
         case StHipIdle:
-            /*
-            **  Announce idle state to PIP at intervals of less then one second,
-            **  otherwise PIP will assume that the NPU is dead.
-            */
-            clockDelta = rtcClock - npu->lastCommandTime;
-            if (clockDelta > MaxNpuIdleTime)
+            if (netDevice->uplineData.isReady && (npu->regCouplerStatus & StCplrStatusLoaded) == 0 && netDevice->uplineData.offset == 0)
                 {
-                npuHipSetNpuStatus(npu, StNpuIdle);
-                if (clockDelta > 1000000)
+                npuHipIndicateUplineBlock(npu, netDevice->uplineData.data, netDevice->uplineData.numBytes);
+                }
+            else
+                {
+                /*
+                **  Announce idle state to PIP at intervals of less then one second,
+                **  otherwise PIP will assume that the NPU is dead.
+                */
+                clockDelta = rtcClock - npu->lastCommandTime;
+                if (clockDelta > MaxNpuIdleTime)
                     {
-                    logDtError(LogErrorLocation, "WARNING: maximum NPU idle threshold exceeded: %lu\n", clockDelta);
+                    npuHipSetNpuStatus(npu, StNpuIdle);
+                    if (clockDelta > 1000000)
+                        {
+                        logDtError(LogErrorLocation, "WARNING: maximum NPU idle threshold exceeded: %lu\n", clockDelta);
+                        }
                     }
                 }
             break;
@@ -962,8 +936,12 @@ static void npuHipIo(void)
                     npuHipSetNpuStatus(npu, StNpuReadyOutput);
                     }
                 break;
+
+            case OrdRegulationLvlChange:
+                npu->regLevel   = (u8)(npu->regOrder & OrdMaskValue);
+                npu->isRegOrder = TRUE;
+                break;
                 }
-            npu->isOrderReady   = TRUE;
             activeChannel->full = FALSE;
 #if DEBUG
             fprintf(netDevice->log, " %03X - function %02X : %s",
@@ -1030,16 +1008,16 @@ static void npuHipDisconnect(void)
 **  Purpose:        Indicate upline block available
 **
 **  Parameters:     Name        Description.
+**                  npu         pointer to NPU parameters
 **                  block       pointer to block
 **                  numBytes    number of bytes in block
 **
 **  Returns:        Nothing
 **
 **------------------------------------------------------------------------*/
-static void npuHipIndicateUplineBlock(u8 *block, u16 numBytes)
+static void npuHipIndicateUplineBlock(NpuParam *npu, u8 *block, u16 numBytes)
     {
     int      bits;
-    NpuParam *npu;
     int      prus;
     PpWord   status;
     int      words;
@@ -1073,13 +1051,12 @@ static void npuHipIndicateUplineBlock(u8 *block, u16 numBytes)
         {
         status = StNpuInputAvailGt256;
         }
-    npu = (NpuParam *)netDevice->devDependent;
     npuHipSetNpuStatus(npu, status);
     npu->state = StHipUpline;
     }
 
 /*--------------------------------------------------------------------------
-**  Purpose:        NPU sets NPU status register.
+**  Purpose:        Sets NPU status register.
 **
 **  Parameters:     Name        Description.
 **                  npu         pointer to NPU parameters

@@ -919,7 +919,6 @@ typedef struct netDevParam
 /*
 **  cci_hip.c
 */
-void cciHipNotifyDownlineCopied(void);
 bool cciHipStartDownlineTransfer(NpuBuffer *bp);
 bool cciHipStartUplineTransfer(NpuBuffer *bp);
 
@@ -933,14 +932,12 @@ void cdcnetReset();
 /*
 **  mdi.c
 */
-void mdiHipNotifyDownlineCopied(void);
 bool mdiHipStartDownlineTransfer(NpuBuffer *bp);
 bool mdiHipStartUplineTransfer(NpuBuffer *bp);
 
 /*
 **  npu_hip.c
 */
-void npuHipNotifyDownlineCopied(void);
 bool npuHipStartDownlineTransfer(NpuBuffer *bp);
 bool npuHipStartUplineTransfer(NpuBuffer *bp);
 void npuLogMessage(char *format, ...);

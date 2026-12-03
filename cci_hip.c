@@ -53,7 +53,7 @@
 **  Private Constants
 **  -----------------
 */
-#define MaxHcpIdleTime             750000 // 0.75 seconds
+#define MaxHcpIdleTime             500000 // 0.5 seconds
 
 /*
 **  Function codes.
@@ -113,6 +113,7 @@
 #define OrdOutPriorLow             0x3
 #define OrdNotReadyForInput        0x5
 
+#define OrdMaskType                7
 #define OrdShiftType               9
 
 /*
@@ -181,7 +182,7 @@ static FcStatus cciHipFunc(PpWord funcCode);
 static void cciHipIo(void);
 static void cciHipActivate(void);
 static void cciHipDisconnect(void);
-static void cciHipIndicateUplineBlock(u8 *block, u16 numBytes);
+static void cciHipIndicateUplineBlock(CciParam *cci, u8 *block, u16 numBytes);
 static PpWord cciHipReadNpuStatus(CciParam *cci);
 static void cciHipSetNpuStatus(CciParam *cci, PpWord status);
 
@@ -323,22 +324,6 @@ void cciInit(u8 eqNo, u8 unitNo, u8 channelNo, char *deviceName)
     }
 
 /*--------------------------------------------------------------------------
-**  Purpose:        Process completion of downline block transfer.
-**
-**  Parameters:     Name        Description.
-**
-**  Returns:        Nothing
-**
-**------------------------------------------------------------------------*/
-void cciHipNotifyDownlineCopied(void)
-    {
-    CciParam *cci;
-
-    cci = (CciParam *)netDevice->devDependent;
-    cciHipSetNpuStatus(cci, StNpuReadyOutput);
-    }
-
-/*--------------------------------------------------------------------------
 **  Purpose:        Initiate trasnfer of downline block.
 **
 **  Parameters:     Name        Description.
@@ -349,14 +334,12 @@ void cciHipNotifyDownlineCopied(void)
 **------------------------------------------------------------------------*/
 bool cciHipStartDownlineTransfer(NpuBuffer *bp)
     {
-    CciParam *cci;
-
-    cci = (CciParam *)netDevice->devDependent;
-    if (netDevice->downlineData.isReady == FALSE || netDevice->downlineData.numBytes < 1 || bp == NULL || cci->hipState != StHipIdle)
+    if (netDevice->downlineData.isReady == FALSE || netDevice->downlineData.numBytes < 1 || bp == NULL)
         {
 #if DEBUG
         if (bp != NULL)
             {
+            CciParam *cci = (CciParam *)netDevice->devDependent;
             fprintf(netDevice->log, "\n  Downline block rejected, CN=%02X, BT=%02X, PDU size=%d, HCP state %d, downline ready %s\n", netDevice->downlineData.data[BlkOffCN],
                 netDevice->downlineData.data[BlkOffBTBSN] & BlkMaskBT, netDevice->downlineData.numBytes, cci->hipState, netDevice->downlineData.isReady ? "TRUE" : "FALSE");
             traceStack(netDevice->log);
@@ -379,14 +362,12 @@ bool cciHipStartDownlineTransfer(NpuBuffer *bp)
 **------------------------------------------------------------------------*/
 bool cciHipStartUplineTransfer(NpuBuffer *bp)
     {
-    CciParam *cci;
-
-    cci = (CciParam *)netDevice->devDependent;
-    if (netDevice->uplineData.isReady || bp == NULL || cci->hipState != StHipIdle)
+    if (netDevice->uplineData.isReady || bp == NULL)
         {
 #if DEBUG
         if (bp != NULL)
             {
+            CciParam *cci = (CciParam *)netDevice->devDependent;
             fprintf(netDevice->log, "\n  Upline block rejected, CN=%02X, BT=%02X, PDU size=%d, HCP state %d, upline ready %s\n", bp->data[BlkOffCN],
                 bp->data[BlkOffBTBSN] & BlkMaskBT, bp->numBytes, cci->hipState, netDevice->uplineData.isReady ? "TRUE" : "FALSE");
             traceStack(netDevice->log);
@@ -394,8 +375,6 @@ bool cciHipStartUplineTransfer(NpuBuffer *bp)
 #endif
         return FALSE;
         }
-
-    cciHipIndicateUplineBlock(bp->data, bp->numBytes);
 
     return TRUE;
     }
@@ -548,7 +527,7 @@ static void *cciThread(void *param)
         */
         if (netDevice->downlineData.isReady)
             {
-            orderCode = cci->regOrder >> 9;
+            orderCode = cci->regOrder >> OrdShiftType;
             switch (orderCode)
                 {
             default:
@@ -601,15 +580,11 @@ static void *cciThread(void *param)
             }
 
         /*
-        **  Process upline block, if any
+        **  Process pending upline block, if any
         */
         if (netDevice->uplineData.isReady == FALSE)
             {
             npuBipTryUplineBlock();
-            }
-        else if (cci->hipState == StHipIdle && (cci->regCouplerStatus & StCplrStatusLoaded) == 0 && netDevice->uplineData.offset == 0)
-            {
-            cciHipIndicateUplineBlock(netDevice->uplineData.data, netDevice->uplineData.numBytes);
             }
 
         /*
@@ -669,10 +644,11 @@ static FcStatus cciHipFunc(PpWord funcCode)
     case FcNpuInCouplerStatus:
         if (cci->hipState == StHipIdle)
             {
-            /*
-            **  If no upline data pending.
-            */
-            if (cci->hcpState == StHcpRunning && cci->hipState == StHipIdle)
+            if (netDevice->uplineData.isReady && (cci->regCouplerStatus & StCplrStatusLoaded) == 0 && netDevice->uplineData.offset == 0)
+                {
+                cciHipIndicateUplineBlock(cci, netDevice->uplineData.data, netDevice->uplineData.numBytes);
+                }
+            else if (cci->hcpState == StHcpRunning)
                 {
                 /*
                 **  Announce idle state to PIP at intervals of less then one second,
@@ -726,9 +702,6 @@ static FcStatus cciHipFunc(PpWord funcCode)
         bp->numBytes               = 0;
         activeDevice->recordLength = 0;
         cci->hipState              = StHipDownline;
-#if DEBUG
-        fprintf(netDevice->log, "\n  hipState -> %s", cciHipState2String(cci->hipState));
-#endif
         break;
 
     case FcNpuInNpuStatus:
@@ -741,9 +714,6 @@ static FcStatus cciHipFunc(PpWord funcCode)
     case FcNpuOutNpuOrder:
         cci->hipState = StHipIdle;
         cciHipSetNpuStatus(cci, StNpuIdle);
-#if DEBUG
-        fprintf(netDevice->log, "\n  hipState -> %s", cciHipState2String(cci->hipState));
-#endif
         break;
 
     case FcNpuClearNpu:
@@ -754,9 +724,6 @@ static FcStatus cciHipFunc(PpWord funcCode)
         cci->regCouplerStatus    = 0;     // All flags cleared by Master Clear.
         cci->halfWordTransferred = FALSE;
         cci->hipRequest          = HipReqNone;
-#if DEBUG
-        fprintf(netDevice->log, "\n  hipState -> %s", cciHipState2String(cci->hipState));
-#endif
         if (cci->hcpState == StHcpRunning)
             {
             cci->hcpState      = StHcpReset;
@@ -774,9 +741,6 @@ static FcStatus cciHipFunc(PpWord funcCode)
 
     case FcNpuOutProgram:
         cci->hipState = StHipIdle;
-#if DEBUG
-        fprintf(netDevice->log, "\n  hipState -> %s", cciHipState2String(cci->hipState));
-#endif
         break;
 
     case FcNpuClearCoupler:
@@ -809,9 +773,6 @@ static FcStatus cciHipFunc(PpWord funcCode)
             cci->hcpState = StHcpRunning;
             cciHipSetNpuStatus(cci, StNpuIdle);
             cci->hcpState = oldHcpState;
-#if DEBUG
-            fprintf(netDevice->log, "\n  hipState -> %s", cciHipState2String(cci->hipState));
-#endif
             break;
 
         /*
@@ -828,9 +789,6 @@ static FcStatus cciHipFunc(PpWord funcCode)
             cci->hcpState = StHcpRunning;
             cciHipSetNpuStatus(cci, StNpuDumpOk);
             cci->hcpState = oldHcpState;
-#if DEBUG
-            fprintf(netDevice->log, "\n  hipState -> %s", cciHipState2String(cci->hipState));
-#endif
             break;
 
         /*
@@ -1014,9 +972,6 @@ static void cciHipIo(void)
                 activeDevice->fcode           = FcNpuNothing;
                 cci->hipState                 = StHipIdle;
                 cci->hipRequest               = HipReqNotifyUpline;
-#if DEBUG
-                fprintf(netDevice->log, "\n  hipState -> %s", cciHipState2String(cci->hipState));
-#endif
                 }
             }
         break;
@@ -1042,9 +997,6 @@ static void cciHipIo(void)
                 activeDevice->fcode = FcNpuNothing;
                 cci->hipState       = StHipIdle;
                 bp->isReady         = TRUE;
-#if DEBUG
-                fprintf(netDevice->log, "\n  hipState -> %s", cciHipState2String(cci->hipState));
-#endif
                 }
             }
         break;
@@ -1070,7 +1022,7 @@ static void cciHipIo(void)
 #endif
             cci->regOrder       = activeChannel->data;
             activeChannel->full = FALSE;
-            switch ((cci->regOrder >> OrdShiftType) & Mask3)
+            switch ((cci->regOrder >> OrdShiftType) & OrdMaskType)
                 {
             default:
                 break;
@@ -1195,16 +1147,16 @@ static void cciHipDisconnect(void)
 **  Purpose:        Indicate upline block available
 **
 **  Parameters:     Name        Description.
+**                  cci         pointer to CCI parameters
 **                  block       pointer to block
 **                  numBytes    number of bytes in block
 **
 **  Returns:        Nothing
 **
 **------------------------------------------------------------------------*/
-static void cciHipIndicateUplineBlock(u8 *block, u16 numBytes)
+static void cciHipIndicateUplineBlock(CciParam *cci, u8 *block, u16 numBytes)
     {
     int      bits;
-    CciParam *cci;
     int      prus;
     PpWord   status;
     int      words;
@@ -1238,17 +1190,12 @@ static void cciHipIndicateUplineBlock(u8 *block, u16 numBytes)
         {
         status = StNpuInputAvailGt256;
         }
-    cci = (CciParam *)netDevice->devDependent;
     cciHipSetNpuStatus(cci, status);
     cci->hipState = StHipUpline;
-
-#if DEBUG
-    fprintf(netDevice->log, "\n  hipState -> %s", cciHipState2String(cci->hipState));
-#endif
     }
 
 /*--------------------------------------------------------------------------
-**  Purpose:        NPU writes NPU status register.
+**  Purpose:        Sets NPU status register.
 **
 **  Parameters:     Name        Description.
 **                  status      new status register value.

@@ -92,13 +92,6 @@ static bool npuBipCopyUplineBlock(NpuBuffer *bp);
 **  Function tables to interface to either CCP, CCI, or MDI functions,
 **  indexed by NetDevType
 */
-static void (*hipNotifyDownlineCopied[])(void) =
-    {
-    npuHipNotifyDownlineCopied,
-    cciHipNotifyDownlineCopied,
-    mdiHipNotifyDownlineCopied
-    };
-
 static bool (*hipStartDownlineTransfer[])(NpuBuffer *np) =
     {
     npuHipStartDownlineTransfer,
@@ -744,8 +737,6 @@ static bool npuBipCopyDownlineBlock(NpuBuffer *bp)
     netDevice->downlineData.offset   = 0;
     netDevice->downlineData.numBytes = 0;
     netDevice->downlineData.isReady  = FALSE;
-
-    hipNotifyDownlineCopied[netDevice->type]();
 
     return TRUE;
     }

@@ -388,18 +388,6 @@ void mdiInit(u8 eqNo, u8 unitNo, u8 channelNo, char *deviceName)
     }
 
 /*--------------------------------------------------------------------------
-**  Purpose:        Process completion of downline block transfer.
-**
-**  Parameters:     Name        Description.
-**
-**  Returns:        Nothing
-**
-**------------------------------------------------------------------------*/
-void mdiHipNotifyDownlineCopied(void)
-    {
-    }
-
-/*--------------------------------------------------------------------------
 **  Purpose:        Initiate trasnfer of downline block.
 **
 **  Parameters:     Name        Description.
