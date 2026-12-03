@@ -170,6 +170,7 @@
 #define FnTdDBZMSB            0x1C  // Downline block size MSB
 #define FnTdDBZLSB            0x1D  // Downline block size LSB
 #define FnTdRIC               0x4D  // Restricted interactive console (RBF)
+#define FnTdEOS               0x66  // End of sequence character
 
 /*
 **  -----------------------
@@ -190,6 +191,7 @@
 */
 static void npuTipNotifyAck(Tcb *tp, u8 bsn);
 static void npuTipParseAnAvList(u8 *mp, int len, Tcb *tp);
+static void npuTipParseCcpCommands(u8 *mp, int len, Tcb *tp);
 static void npuTipSendAnAvList(u8 *mp, int len, Tcb *tp);
 static void npuTipSendFnFvList(u8 *mp, int len, Tcb *tp);
 static void npuTipSetupDefaultTc2(void);
@@ -505,7 +507,11 @@ void npuTipProcessBuffer(NpuBuffer *bp, int priority)
         case PfcCTRL:
             switch (block[BlkOffSfc])
                 {
-            case SfcCHAR:  // Define CCP terminal characteristics
+            case SfcDEF:   // Define CCP terminal characteristics by command
+                npuTipParseCcpCommands(block + BlkOffP3, bp->numBytes - BlkOffP3, tp);
+                break;
+
+            case SfcCHAR:  // Define CCP terminal characteristics by FN/FV pairs
                 npuTipParseFnFv(block + BlkOffP3, bp->numBytes - BlkOffP3, tp);
                 break;
 
@@ -780,7 +786,9 @@ void npuTipSetupTerminalClass(Tcb *tp, u8 tc)
 **------------------------------------------------------------------------*/
 bool npuTipParseFnFv(u8 *mp, int len, Tcb *tp)
     {
-    TipParams *pp = &tp->params;
+    TipParams *pp;
+
+    pp = &tp->params;
 
     while (len > 0)
         {
@@ -1053,7 +1061,7 @@ bool npuTipParseFnFv(u8 *mp, int len, Tcb *tp)
 
         default:
 #if DEBUG
-            fprintf(npuTipLog, "Unknown FN/FV (%d/%d)[0x%02x/0x%02x]\n", mp[0], mp[1], mp[0], mp[1]);
+            fprintf(npuTipLog, "%.7s unknown FN/FV (%d/%d)[0x%02x/0x%02x]\n", tp->termName, mp[0], mp[1], mp[0], mp[1]);
 #endif
             break;
             }
@@ -1247,6 +1255,206 @@ void npuTipNotifySent(Tcb *tp, u8 blockSeqNo)
 static void npuTipNotifyAck(Tcb *tp, u8 bsn)
     {
     // Do nothing for now
+    }
+
+/*--------------------------------------------------------------------------
+**  Purpose:        Parse a CCP terminal characteristics key/value pair
+**
+**  Parameters:     Name        Description.
+**                  key         Pointer to CCP command keyword
+**                  value       Pointer to CCP command value
+**                  tp          Pointer to TCB
+**
+**  Returns:        Nothing.
+**
+**------------------------------------------------------------------------*/
+static void npuTipParseCcpCommand(char *key, char *value, Tcb *tp)
+    {
+    TipParams *pp;
+
+    pp = &tp->params;
+
+#if DEBUG
+    fprintf(npuTipLog, "%.7s %s=%s\n", tp->termName, key, value);
+#endif
+
+    if (strcasecmp(key, "AL") == 0)
+        {
+        pp->fvAbortBlock = *value;
+        }
+    else if (strcasecmp(key, "B1") == 0)
+        {
+        pp->fvUserBreak1 = *value;
+        }
+    else if (strcasecmp(key, "B2") == 0)
+        {
+        pp->fvUserBreak2 = *value;
+        }
+    else if (strcasecmp(key, "BS") == 0)
+        {
+        pp->fvBS = *value;
+        }
+    else if (strcasecmp(key, "CI") == 0)
+        {
+        pp->fvCI = (u8)strtol(value, NULL, 10);
+        }
+    else if (strcasecmp(key, "CN") == 0)
+        {
+        pp->fvCN = *value;
+        }
+    else if (strcasecmp(key, "CT") == 0)
+        {
+        pp->fvCT = *value;
+        }
+    else if (strcasecmp(key, "DL") == 0)
+        {
+        pp->fvXCharFlag = *value;
+        }
+    else if (strcasecmp(key, "EP") == 0)
+        {
+        pp->fvEchoplex = *value == 'Y';
+        }
+    else if (strcasecmp(key, "IN") == 0)
+        {
+        if (strcasecmp(value, "KB") == 0)
+            {
+            pp->fvInputDevice = 0;
+            pp->fvXCharFlag   = 0;
+            }
+        else if (strcasecmp(value, "XK") == 0)
+            {
+            pp->fvInputDevice = 0;
+            pp->fvXCharFlag   = 1;
+            }
+        else if (strcasecmp(value, "PT") == 0)
+            {
+            pp->fvInputDevice = 1;
+            pp->fvXCharFlag   = 0;
+            }
+        else if (strcasecmp(value, "XP") == 0)
+            {
+            pp->fvInputDevice = 1;
+            pp->fvXCharFlag   = 1;
+            }
+        else if (strcasecmp(value, "X") == 0)
+            {
+            pp->fvXCharFlag = 1;
+            }
+        }
+    else if (strcasecmp(key, "LI") == 0)
+        {
+        pp->fvLI = (u8)strtol(value, NULL, 10);
+        }
+    else if (strcasecmp(key, "OP") == 0)
+        {
+        if (strcasecmp(value, "PR") == 0)
+	    {
+            pp->fvOutputDevice = 0;
+            }
+        else if (strcasecmp(value, "DI") == 0)
+	    {
+            pp->fvOutputDevice = 1;
+            }
+        else if (strcasecmp(value, "PT") == 0)
+	    {
+            pp->fvOutputDevice = 2;
+            }
+        }
+    else if (strcasecmp(key, "PA") == 0)
+        {
+        if (strcasecmp(value, "Z") == 0)
+	    {
+            pp->fvParity = 0;
+	    }
+        else if (strcasecmp(value, "O") == 0)
+	    {
+            pp->fvParity = 1;
+	    }
+        else if (strcasecmp(value, "E") == 0)
+	    {
+            pp->fvParity = 2;
+	    }
+        else if (strcasecmp(value, "N") == 0)
+	    {
+            pp->fvParity = 3;
+	    }
+        }
+    else if (strcasecmp(key, "PG") == 0)
+        {
+        pp->fvPG = *value == 'Y';
+        }
+    else if (strcasecmp(key, "PL") == 0)
+        {
+        pp->fvPL = (u8)strtol(value, NULL, 10);
+        }
+    else if (strcasecmp(key, "PW") == 0)
+        {
+        pp->fvPW = (u8)strtol(value, NULL, 10);
+        }
+    else if (strcasecmp(key, "SE") == 0)
+        {
+        pp->fvSpecialEdit = *value == 'Y';
+        }
+    else if (strcasecmp(key, "TC") == 0)
+        {
+        pp->fvTC = (u8)strtol(value, NULL, 10);
+        npuTipSetupTerminalClass(tp, pp->fvTC);
+        }
+    }
+
+/*--------------------------------------------------------------------------
+**  Purpose:        Parse a string of CCP terminal characteristics commands
+**
+**  Parameters:     Name        Description.
+**                  mp          Pointer to command string sequence
+**                  len         Length of the sequence
+**                  tp          Pointer to TCB
+**
+**  Returns:        Nothing.
+**
+**------------------------------------------------------------------------*/
+static void npuTipParseCcpCommands(u8 *mp, int len, Tcb *tp)
+    {
+    u8 *dp;
+    u8 key[3];
+    u8 klen;
+    u8 *limit;
+    u8 ncc;
+    u8 value[33];
+    u8 vlen;
+
+    ncc   = tp->params.fvCT;
+    limit = mp + len;
+    if (*mp != ncc) return;
+    while (mp < limit && *mp == ncc)
+        {
+        mp += 1; // advance past network control character
+        //
+        //  Get 2-character keyword
+        //
+        dp   = key;
+        klen = 0;
+        while (mp < limit && *mp != '=' && klen < 2)
+            {
+            *dp++ = *mp++;
+            klen += 1;
+            }
+        if (klen != 2 || *mp != '=') return;
+        *dp = '\0';
+        //
+        //  Get the value
+        //
+        dp  = value;
+        vlen = 0;
+        mp += 1;
+        while (mp < limit && *mp != ncc && vlen < (sizeof(value) - 1))
+            {
+            *dp++ = *mp++;
+            vlen += 1;
+            }
+        *dp = '\0';
+        npuTipParseCcpCommand((char *)key, (char *)value, tp);
+        }
     }
 
 /*--------------------------------------------------------------------------
@@ -1987,9 +2195,13 @@ static void npuTipSendFnFvList(u8 *mp, int len, Tcb *tp)
             *dp = pp->fvDO;
             break;
 
+        case FnTdEOS:            // End of sequence
+            *dp = pp->avEOS[1];
+            break;
+
         default:
 #if DEBUG
-            fprintf(npuTipLog, "Unknown FN (%d)[0x%02x]\n", *mp, *mp);
+            fprintf(npuTipLog, "%.7s unknown FN (%d)[0x%02x]\n", tp->termName, *mp, *mp);
 #endif
             break;
             }
