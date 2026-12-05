@@ -801,7 +801,7 @@ void npuNetCheckStatus(void)
 void npuNetShowStatus()
     {
     char        chEqStr[10];
-    char        *dts;
+    char        dts[10];
     int         i;
     u32         ipAddr;
     int         j;
@@ -817,16 +817,12 @@ void npuNetShowStatus()
         switch (netDev->type)
             {
         case NPU_CCP:
-            dts = "NPU    ";
-            break;
         case NPU_CCI:
-            dts = "HCP    ";
-            break;
         case MDI_NOS:
-            dts = "MDI    ";
+            strcpy(dts, netDev->name);
             break;
         default:
-            dts = "***    ";
+            strcpy(dts, "****");
             break;
             }
         sprintf(chEqStr, "C%02o E%02o", netDev->channelNo, netDev->eqNo);

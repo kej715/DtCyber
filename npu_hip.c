@@ -279,7 +279,7 @@ void npuInit(u8 eqNo, u8 unitNo, u8 channelNo, char *deviceName)
     netDevice->channelNo = channelNo;
     netDevice->eqNo      = eqNo;
     netDevice->unitNo    = unitNo;
-    sprintf(netDevice->name, "npu%d", npu->id);
+    sprintf(netDevice->name, "NPU%d", npu->id);
     if (deviceName == NULL || strlen(deviceName) == 0)
         {
         if (netDevCount > 1)
@@ -487,6 +487,7 @@ static void *npuThread(void *param)
     u8          blockType;
     ChIoBuffer  *bp;
     u8          byte;
+    u8          id;
     NpuParam    *npu;
     u8          prio;
 
@@ -521,6 +522,14 @@ static void *npuThread(void *param)
         {
         if (netDevice->doReset)
             {
+            /*
+            **  Reset NPU state
+            */
+            id = npu->id;
+            memset(npu, 0, sizeof(NpuParam));
+            npu->id        = id;
+            npu->initCount = ReportInitCount;
+            npu->state     = StHipInit;
             /*
             **  Reset all subsystems - order matters
             */
@@ -642,7 +651,6 @@ static FcStatus npuHipFunc(PpWord funcCode)
     {
     ChIoBuffer  *bp;
     u64         clockDelta;
-    u8          id;
     NetDevParam *netDevice;
     NpuParam    *npu;
 
@@ -705,10 +713,13 @@ static FcStatus npuHipFunc(PpWord funcCode)
                 if (clockDelta > MaxNpuIdleTime)
                     {
                     npuHipSetNpuStatus(npu, StNpuIdle);
+#if DEBUG
                     if (clockDelta > 1000000)
                         {
-                        logDtError(LogErrorLocation, "WARNING: maximum NPU idle threshold exceeded: %lu\n", clockDelta);
+                        logDtError(LogErrorLocation, "%s: -WARNING- maximum NPU idle threshold exceeded: %lu\n", netDevice->name, clockDelta);
+                        fprintf(netDevice->log, "WARNING: maximum NPU idle threshold exceeded: %lu\n", clockDelta);
                         }
+#endif
                     }
                 }
             break;
@@ -769,14 +780,6 @@ static FcStatus npuHipFunc(PpWord funcCode)
         break;
 
     case FcNpuClearNpu:
-        /*
-        **  Reset HIP state.
-        */
-        id = npu->id;
-        memset(npu, 0, sizeof(NpuParam));
-        npu->id            = id;
-        npu->initCount     = ReportInitCount;
-        npu->state         = StHipInit;
         netDevice->doReset = TRUE;
         break;
 

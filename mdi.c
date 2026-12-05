@@ -340,7 +340,7 @@ void mdiInit(u8 eqNo, u8 unitNo, u8 channelNo, char *deviceName)
     netDevice->channelNo = channelNo;
     netDevice->eqNo      = eqNo;
     netDevice->unitNo    = unitNo;
-    sprintf(netDevice->name, "mdi%d", mdi->id);
+    sprintf(netDevice->name, "MDI%d", mdi->id);
     if (deviceName == NULL || strlen(deviceName) == 0)
         {
         if (netDevCount > 1)
@@ -516,6 +516,7 @@ static void *mdiThread(void *param)
     u8          blockType;
     ChIoBuffer  *bp;
     u8          byte;
+    u8          id;
     MdiParam    *mdi;
     u8          prio;
 
@@ -550,6 +551,13 @@ static void *mdiThread(void *param)
         {
         if (netDevice->doReset)
             {
+            /*
+            **  Reset MDI state
+            */
+            id = mdi->id;
+            memset(mdi, 0, sizeof(MdiParam));
+            mdi->id    = id;
+            mdi->state = StMdiStarting;
             /*
             **  Reset all subsystems - order matters
             */
@@ -680,7 +688,6 @@ static FcStatus mdiHipFunc(PpWord funcCode)
     {
     ChIoBuffer  *bp;
     time_t      currentTime;
-    u8          id;
     MdiParam    *mdi;
     NetDevParam *netDevice;
     u16         numBytes;
@@ -789,13 +796,6 @@ static FcStatus mdiHipFunc(PpWord funcCode)
         break;
 
     case FcMdiMasterClear:
-        /*
-        **  Reset MDI state.
-        */
-        id = mdi->id;
-        memset(mdi, 0, sizeof(MdiParam));
-        mdi->id            = id;
-        mdi->state         = StMdiStarting;
         netDevice->doReset = TRUE;
         break;
 

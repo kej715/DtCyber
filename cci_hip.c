@@ -263,8 +263,7 @@ void cciInit(u8 eqNo, u8 unitNo, u8 channelNo, char *deviceName)
         exit(1);
         }
 
-    cci->id       = cciCount++;
-    cci->hipState = StHipIdle;
+    cci->id = cciCount++;
 
     /*
     **  Allocate and initialise general network device parameters.
@@ -276,7 +275,7 @@ void cciInit(u8 eqNo, u8 unitNo, u8 channelNo, char *deviceName)
     netDevice->channelNo = channelNo;
     netDevice->eqNo      = eqNo;
     netDevice->unitNo    = unitNo;
-    sprintf(netDevice->name, "hcp%d", cci->id);
+    sprintf(netDevice->name, "HCP%d", cci->id);
     if (deviceName == NULL || strlen(deviceName) == 0)
         {
         if (netDevCount > 1)
@@ -513,6 +512,18 @@ static void *cciThread(void *param)
         if (netDevice->doReset)
             {
             /*
+            **  Reset HCP state
+            */
+            cci->hipState            = StHipIdle;
+            cci->regCouplerStatus    = 0;
+            cci->regOrder            = 0;
+            cci->halfWordTransferred = FALSE;
+            cci->hipRequest          = HipReqNone;
+            if (cci->hcpState == StHcpRunning)
+                {
+                cci->hcpState = StHcpReset;
+                }
+            /*
             **  Reset all subsystems - order matters
             */
             npuNetReset();
@@ -717,21 +728,11 @@ static FcStatus cciHipFunc(PpWord funcCode)
         break;
 
     case FcNpuClearNpu:
-        /*
-        **  Reset HIP state.
-        */
-        cci->hipState            = StHipIdle;
         cci->regCouplerStatus    = 0;     // All flags cleared by Master Clear.
+        cci->regOrder            = 0;
         cci->halfWordTransferred = FALSE;
         cci->hipRequest          = HipReqNone;
-        if (cci->hcpState == StHcpRunning)
-            {
-            cci->hcpState      = StHcpReset;
-            netDevice->doReset = TRUE;
-#if DEBUG
-            fprintf(netDevice->log, "\n  hcpState -> %s", cciHcpState2String(cci->hcpState));
-#endif
-            }
+        netDevice->doReset       = TRUE;
         break;
 
     case FcNpuOutMemAddr0:
@@ -800,10 +801,6 @@ static FcStatus cciHipFunc(PpWord funcCode)
             switch (cci->hcpState)
                 {
             case StHcpNotInitialized:
-
-                /*
-                **  Initialise BIP, SVC and TIP because the CCI software is started for the first time
-                */
 #if DEBUG
                 fputs("\n  Start macro program", netDevice->log);
                 logDtError(LogErrorLocation, "HCP%d start macro program\n", cci->id);
