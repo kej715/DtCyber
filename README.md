@@ -58,12 +58,6 @@ commonly used ones are:
     *DtCyber* executable.
 - **Makefile.linux64** A generic *makefile* for Linux systems that produces a 64-bit
     *DtCyber* executable.
-- **Makefile.linux64-armv8** A *makefile* for ARM-based Linux systems (e.g.,
-    Raspberry Pi running 32-bit OS) that produces a 64-bit executable optimized for the
-    ARMv8 architecture.
-- **Makefile.linux64-armv8-a** A *makefile* for ARM-based Linux systems
-    running a 64-bit OS (e.g., Raspberry Pi4 running 64-bit Linux) that produces
-    a 64-bit executable optimized for the ARMv8-A architecture (e.g. RPi 4 and RPi 5).
 - **Makefile.macosx** A *makefile* for 64-bit macOS systems.
 
 Project (*DtCyber.vcxproj*) and solution definition (*DtCyber.sln*) files are

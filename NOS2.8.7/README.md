@@ -1470,7 +1470,7 @@ section named `CMRDECK`:
 ```
 [CMRDECK]
 MID=AX.
-NAME=NCCMAX - CYBER 865 WITH CYBIS
+NAME=NCCMAX - CYBER 875 WITH CYBIS
 ```
 
 The following section names are recognized:
@@ -1568,10 +1568,10 @@ Example:
 ```
 [NETWORK]
 hostID=MARS
-rhpNode=MARS,MAR,localhost:2551,1,2,VENUS,4,1
-rhpNode=VENUS,MVE,192.168.0.17:2551,3,4,MARS,6,1
+rhpNode=MARS,MAR,192.168.0.19:2551,1,2,VENUS,4,1
+rhpNode=VENUS,MVE,192.168.0.23:2551,3,4,MARS,2,1
 crayStation=CRAYXMP,XMP,24,192.168.0.28:9001
-tlfNode=JES2,JES,JES2,192.168.0.17:37803,R001
+tlfNode=MERCURY,MVS,JES2,192.168.0.17:37803,R001
 ```
 
 The entries that may occur in the `[NETWORK]` section include:
@@ -1587,7 +1587,7 @@ used in defining ordinary asynchronous terminals for use by interactive applicat
     | cla-port-number | The number of the first CLA port to be used. |
     | port-count      | The maximum number of CLA ports to be used. |
     | tcp-port.       | The TCP port number on which to listen for connections. |
-    | user-defn.      | Optional. Defines hat is specified in the **USER** definition for each associated terminal in the LCF section of the NOS NDL. The default is **IAFUSER**. |
+    | user-defn.      | Optional. Defines what is specified in the **USER** definition for each associated terminal in the LCF section of the NOS NDL. The default is **IAFUSER**. |
     
 	Examples:
 	
@@ -1613,7 +1613,7 @@ used in defining ordinary asynchronous terminals for use by interactive applicat
 
     This configuration element is meaningful only when the local mainframe has at least one MDI device. It does not pertain to NPU devices. The default offset value is 0.
 
-- <a id="couplerNode"></a>**couplerNode** : Defines the unique node number assigned to the mainframe end of the channel linking the MDI/NPU currently begin defined. Ordinarily, it is needed only when no **MDI**/**NPU** definition is explicitly provided, so it specifies the coupler node number of the default **MDI** definition.The syntax of this entry is:
+- <a id="couplerNode"></a>**couplerNode** : Defines the unique node number assigned to the mainframe end of the channel linking the MDI/NPU currently being defined. Ordinarily, it is needed only when no **MDI**/**NPU** definition is explicitly provided, so it specifies the coupler node number of the default **MDI** definition. The syntax of this entry is:
 
     couplerNode=*node-number*
 
@@ -1647,7 +1647,7 @@ used in defining asynchronous terminals for use by CYBIS in the NOS NDL. The gen
     | cla-port-number | The number of the first CLA port to be used. |
     | port-count      | The maximum number of CLA ports to be used. |
     | tcp-port.       | The TCP port number on which to listen for connections. |
-    | user-defn.      | Optional. Defines hat is specified in the **USER** definition for each associated terminal in the LCF section of the NOS NDL. The default is **CYBUSER**. |
+    | user-defn.      | Optional. Defines what is specified in the **USER** definition for each associated terminal in the LCF section of the NOS NDL. The default is **CYBUSER**. |
     
 	Example:
 	
@@ -1670,9 +1670,11 @@ used in defining HASP terminals for use by RBF in the NOS NDL. The general
 syntax of this entry is:
 
     haspPorts=*cla-port-number*,*port-count*
-    
-    Where *cla-port-number* is the number of the first CLA port to be used, and
-    *port-count* defines the maximum number of ports to be used.
+
+    | Parameter       | Description |
+    |-----------------|-------------|
+    | cla-port-number | The number of the first CLA port to be used. |
+    | port-count      | The maximum number of CLA ports to be used. |
     
 - <a id="haspTerminal"></a>**haspTerminal** : Defines the name and connection information
 for a HASP terminal. The general syntax of this entry is:
@@ -1698,7 +1700,7 @@ host. Example:
     `hostID=MARS`
 
 - <a id="MDI"></a>**MDI** : Defines a CDCNet MDI (Mainframe Device Interface).
-- <a id="NPU"></a>**NPU** : Defines a 2550 frontend NPU.
+- <a id="NPU"></a>**NPU** : Defines a 2550 frontend NPU (Network Processor Unit).
 
     The general syntax of these entries is:
 
@@ -1781,7 +1783,7 @@ syntax of this entry is:
     
     `njePorts=0x30,16`
 
-- <a id="npuNode"></a>**npuNode** : Defines the unique node number assigned to the MDI/NPU currently begin defined. Ordinarily, it is needed only when no **MDI**/**NPU** definition is explicitly provided, so it specifies the npu node number of the default **MDI**
+- <a id="npuNode"></a>**npuNode** : Defines the unique node number assigned to the MDI/NPU currently being defined. Ordinarily, it is needed only when no **MDI**/**NPU** definition is explicitly provided, so it specifies the npu node number of the default **MDI**
 definition. The syntax of this entry is:
 
     npuNode=*node-number*
@@ -1798,7 +1800,7 @@ used in defining asynchronous printers driven by PSU (the Printer Support Utilit
     | cla-port-number | The number of the first CLA port to be used. |
     | port-count      | The maximum number of CLA ports to be used. |
     | tcp-port.       | The TCP port number on which to listen for connections. |
-    | user-defn.      | Optional. Defines hat is specified in the **USER** definition for each associated terminal in the LCF section of the NOS NDL. The default is **MFAM=CYBER,MUSER=PRINT05,MAPPL=PSU**. |
+    | user-defn.      | Optional. Defines what is specified in the **USER** definition for each associated terminal in the LCF section of the NOS NDL. The default is **MFAM=CYBER,MUSER=PRINT05,MAPPL=PSU**. |
     
 	Example:
 	
@@ -1913,19 +1915,18 @@ node. The general syntax of this entry is:
 
     Example:
     
-    `tlfNode=NCCJES2,JES,JES2,192.168.0.17:37803,R001`
+    `tlfNode=NCCMVS,MVS,JES2,192.168.0.17:37803,R001`
     
 - <a id="tlfPorts"></a>**tlfPorts** : Specifies the range of CLA ports that will be
 used in defining terminals for use by TLF in the NOS NDL. The general syntax of this
 entry is:
 
     tlfPorts=*cla-port-number*,*port-count*
-    
-    Where *cla-port-number* is the number of the first CLA port to be used, and
-    *port-count* defines the maximum number of ports to be used. The default is
-    equivalent to:
-    
-    `tlfPorts=0x28,8`
+
+    | Parameter       | Description |
+    |-----------------|-------------|
+    | cla-port-number | The number of the first CLA port to be used. |
+    | port-count      | The maximum number of CLA ports to be used. |
 
 ### <a id="passwords"></a>[PASSWORDS]
 Enables passwords of user accounts in the NOS 2.8.7 system to be re/defined. Each line of
@@ -2030,7 +2031,7 @@ HASP connection to an IBM MVS/JES2 system:
 MID=17.
 [NETWORK]
 hostID=CECCNOS1
-tlfNode=NCCJES2,JES,JES2,192.168.0.17:37803,R001
+tlfNode=NCCMVS,MVS,JES2,192.168.0.17:37803,R001
 ```
 
 The following example adds definitions describing an RHP network of three nodes:
@@ -2040,10 +2041,10 @@ The following example adds definitions describing an RHP network of three nodes:
 MID=17.
 [NETWORK]
 hostID=CECCNOS1
-rhpNode=CECCNOS1,M17,84.0.25.17:2550,1,2,NCCMAX,1,UCCVENUS,2
-rhpNode=NCCMAX,MAX,98.0.40.244:2550,3,4,CECCNOS1,1,UCCVENUS,2
-rhpNode=UCCVENUS,M23,128.172.3.7:2550,5,6,CECCNOS1,2,NCCMAX,1
-tlfNode=NCCJES2,JES,JES2,192.168.0.17:37803,R001
+rhpNode=CECCNOS1,M17,84.0.25.17:2550,1,2,NCCMAX,4,1,UCCVENUS,6,2
+rhpNode=NCCMAX,MAX,98.0.40.244:2550,3,4,CECCNOS1,2,1,UCCVENUS,6,2
+rhpNode=UCCVENUS,M23,128.172.3.7:2550,5,6,CECCNOS1,2,2,NCCMAX,4,1
+tlfNode=NCCMVS,MVS,JES2,192.168.0.17:37803,R001
 ```
 
 The following example adds a Cray Station interface:
@@ -2053,10 +2054,10 @@ The following example adds a Cray Station interface:
 MID=17.
 [NETWORK]
 hostID=CECCNOS1
-rhpNode=CECCNOS1,M17,84.0.25.17:2550,1,2,NCCMAX,1,UCCVENUS,2
-rhpNode=NCCMAX,MAX,98.0.40.244:2550,3,4,CECCNOS1,1,UCCVENUS,2
-rhpNode=UCCVENUS,M23,128.172.3.7:2550,5,6,CECCNOS1,2,NCCMAX,1
-tlfNode=NCCJES2,JES,JES2,192.168.0.17:37803,R001
+rhpNode=CECCNOS1,M17,84.0.25.17:2550,1,2,NCCMAX,4,1,UCCVENUS,6,2
+rhpNode=NCCMAX,MAX,98.0.40.244:2550,3,4,CECCNOS1,2,1,UCCVENUS,6,2
+rhpNode=UCCVENUS,M23,128.172.3.7:2550,5,6,CECCNOS1,2,2,NCCMAX,4,1
+tlfNode=NCCMVS,MVS,JES2,192.168.0.17:37803,R001
 crayStation=CECCXMP,XMP,24,192.168.0.28:9001
 ```
 
@@ -2075,12 +2076,62 @@ MID=17.
 [NETWORK]
 hostID=CECCNOS1
 networkInterface=tap0
-rhpNode=CECCNOS1,M17,84.0.25.17:2550,1,2,NCCMAX,1,UCCVENUS,2
-rhpNode=NCCMAX,MAX,98.0.40.244:2550,3,4,CECCNOS1,1,UCCVENUS,2
-rhpNode=UCCVENUS,M23,128.172.3.7:2550,5,6,CECCNOS1,2,NCCMAX,1
-tlfNode=NCCJES2,JES,JES2,192.168.0.17:37803,R001
+rhpNode=CECCNOS1,M17,84.0.25.17:2550,1,2,NCCMAX,4,1,UCCVENUS,6,2
+rhpNode=NCCMAX,MAX,98.0.40.244:2550,3,4,CECCNOS1,2,1,UCCVENUS,6,2
+rhpNode=UCCVENUS,M23,128.172.3.7:2550,5,6,CECCNOS1,2,2,NCCMAX,4,1
+tlfNode=NCCMVS,MVS,JES2,192.168.0.17:37803,R001
 crayStation=CECCXMP,XMP,24,192.168.0.28:9001
 stkDrivePath=M0P1D0
+[HOSTS]
+192.168.1.1 ceccnos1 nos1 nos1.cecc.org LOCALHOST_17
+192.168.1.2 ceccnos2 nos1 nos1.cecc.org LOCALHOST_19 STK
+192.168.1.3 ceccnos3 nos1 nos1.cecc.org LOCALHOST_23
+192.168.2.1 vax1 vax1.cecc.org
+192.168.2.2 bsd bsd.cecc.org mail-relay
+192.168.2.3 unicos unicos.cecc.org
+[RESOLVER]
+search cecc.org
+nameserver 192.168.0.19
+```
+
+The [NETWORK] sections in the previous examples did not declare an NPU or MDI explicitly, so
+the `tlfNode` definitions would be associated with the default network device, `MDI0`. The
+following example defines a more elaborate configuration comprising two NPU's and one MDI.
+One NPU supports all synchronous serial communication, and the other NPU supports all
+asynchronous serial communication. The MDI supports the CDCNet TCP/IP gateway (by default,
+the first declared MDI supports the gateway). Additionally, NAM will start two instances of the
+PP driver named PIP. The first one will communicate with the two NPU's, and the second one will
+communicate with the MDI.
+
+```
+[CMRDECK]
+MID=17.
+[NETWORK]
+hostID=CECCNOS1
+networkInterface=tap0
+rhpNode=CECCNOS1,M17,84.0.25.17:2550,1,2,NCCMAX,4,1,UCCVENUS,6,2
+rhpNode=NCCMAX,MAX,98.0.40.244:2550,3,4,CECCNOS1,2,1,UCCVENUS,6,2
+rhpNode=UCCVENUS,M23,128.172.3.7:2550,5,6,CECCNOS1,2,2,NCCMAX,4,1
+crayStation=CECCXMP,XMP,24,192.168.0.28:9001
+stkDrivePath=M0P1D0
+NPU=1,2,05
+haspPorts=0x04,8
+haspTerminal=RJE1,2553
+haspTerminal=RJE2,2554
+haspTerminal=RJE3,2556
+haspTerminal=RJE4,2556
+haspTerminal=RJE5,2556
+haspTerminal=RJE6,2556
+tlfPorts=0x10,8
+tlfNode=NCCMVS,MVS,JES2,192.168.0.17:37803,R001
+tlfNode=NCCPR1,PR1,PRIME,127.0.0.1:9951
+njePorts=0x18,8
+njeNode=NCCMAX,NJEF,MAX,0.0.0.0:0,CECCNOS1,64.223.192.208,B8192
+NPU=7,8,06
+asyncPorts=0x01,16,23
+cybisPorts=0x11,16,8005
+printerPorts=0x21,1,2552
+MDI=9,10,07,P2
 [HOSTS]
 192.168.1.1 ceccnos1 nos1 nos1.cecc.org LOCALHOST_17
 192.168.1.2 ceccnos2 nos1 nos1.cecc.org LOCALHOST_19 STK
