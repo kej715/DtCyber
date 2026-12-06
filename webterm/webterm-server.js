@@ -98,7 +98,8 @@ const processMachinesRequest = (req, res, query) => {
     if (machine) {
       let server = {
         host: machine.host,
-        port: machine.port
+        port: machine.port,
+        family: (typeof machine.family !== "undefined") ? machine.family : 4
       };
       let client = new net.Socket();
       let connection = getAvailableConnection();

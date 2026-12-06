@@ -532,28 +532,35 @@ int runHelper(char *command)
 void startHelpers(void)
     {
     char command[200];
+    char *ip;
     char *line;
     int  lineNo = 0;
     int  rc;
 
-    if (initOpenHelpersSection() != 1)
+    initAcquireMutex();
+    if (initOpenHelpersSection())
         {
-        return;
-        }
-
-    while ((line = initGetNextLine(&lineNo)) != NULL)
-        {
-        sprintf(command, "%s start", line);
-        rc = runHelper(command);
-        if (rc == 0)
+        ip = (strcmp(ipAddress, "0.0.0.0") == 0) ? "127.0.0.1" : ipAddress;
+#if defined(_WIN32)
+        _putenv_s("DTCYBER_IP_ADDR", ip);
+#else
+        setenv("DTCYBER_IP_ADDR", ip, 1);
+#endif
+        while ((line = initGetNextLine(&lineNo)) != NULL)
             {
-            printf("(main   ) Started helper: %s\n", line);
-            }
-        else
-            {
-            printf("(main   ) Failed to start helper \"%s\", rc = %d\n", line, rc);
+            sprintf(command, "%s start", line);
+            rc = runHelper(command);
+            if (rc == 0)
+                {
+                printf("(main   ) Started helper: %s\n", line);
+                }
+            else
+                {
+                printf("(main   ) Failed to start helper \"%s\", rc = %d\n", line, rc);
+                }
             }
         }
+    initReleaseMutex();
     }
 
 /*--------------------------------------------------------------------------

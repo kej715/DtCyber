@@ -25,7 +25,7 @@
 **--------------------------------------------------------------------------
 */
 
-#define DEBUG    0
+#define DEBUG 0
 
 /*
 **  -------------
@@ -170,6 +170,7 @@
 #define FnTdDBZMSB            0x1C  // Downline block size MSB
 #define FnTdDBZLSB            0x1D  // Downline block size LSB
 #define FnTdRIC               0x4D  // Restricted interactive console (RBF)
+#define FnTdEOS               0x66  // End of sequence character
 
 /*
 **  -----------------------
@@ -190,7 +191,9 @@
 */
 static void npuTipNotifyAck(Tcb *tp, u8 bsn);
 static void npuTipParseAnAvList(u8 *mp, int len, Tcb *tp);
+static void npuTipParseCcpCommands(u8 *mp, int len, Tcb *tp);
 static void npuTipSendAnAvList(u8 *mp, int len, Tcb *tp);
+static void npuTipSendFnFvList(u8 *mp, int len, Tcb *tp);
 static void npuTipSetupDefaultTc2(void);
 static void npuTipSetupDefaultTc3(void);
 static void npuTipSetupDefaultTc7(void);
@@ -209,7 +212,6 @@ static void npuTipLogFnFv(Tcb *tp, u8 fn, u8 fv);
 **  Public Variables
 **  ----------------
 */
-Tcb npuTcbs[MaxTcbs];
 
 /*
 **  -----------------
@@ -240,6 +242,7 @@ static u8 requestInitBt[] =
     (0 << BlkShiftBSN) | BtHTRINIT, // BT/BSN/PRIO
     };
 
+/* DELETE
 static u8 blockAck[] =
     {
     0,                  // DN
@@ -276,6 +279,7 @@ static u8 rccRspA[] =
     SfcRCC | SfcErr,
     0
     };
+*/
 
 static TipParams defaultTc2;
 static TipParams defaultTc3;
@@ -313,7 +317,7 @@ static void (*notifyAck[])(Tcb *tp, u8 bsn) =
     };
 
 #if DEBUG
-static FILE *npuTipLog = NULL;
+static thread_local FILE *npuTipLog = NULL;
 #endif
 
 /*
@@ -337,27 +341,6 @@ void npuTipInit(void)
     int i;
     Tcb *tp;
 
-    ackInitBt[BlkOffDN] = npuSvmCouplerNode;
-    ackInitBt[BlkOffSN] = npuSvmNpuNode;
-
-    respondToInitBt[BlkOffDN] = npuSvmCouplerNode;
-    respondToInitBt[BlkOffSN] = npuSvmNpuNode;
-
-    requestInitBt[BlkOffDN] = npuSvmCouplerNode;
-    requestInitBt[BlkOffSN] = npuSvmNpuNode;
-
-    blockAck[BlkOffDN] = npuSvmCouplerNode;
-    blockAck[BlkOffSN] = npuSvmNpuNode;
-
-    intrRsp[BlkOffDN] = npuSvmCouplerNode;
-    intrRsp[BlkOffSN] = npuSvmNpuNode;
-
-    rccRsp[BlkOffDN] = npuSvmCouplerNode;
-    rccRsp[BlkOffSN] = npuSvmNpuNode;
-
-    rccRspA[BlkOffDN] = npuSvmCouplerNode;
-    rccRspA[BlkOffSN] = npuSvmNpuNode;
-
     /*
     **  Initialize default terminal class parameters.
     */
@@ -374,24 +357,24 @@ void npuTipInit(void)
     */
     for (i = 0; i < MaxTcbs; i++)
         {
-        tp = &npuTcbs[i];
+        tp = &netDevice->tcbs[i];
         memset(tp, 0, sizeof(Tcb));
         tp->cn    = (u8)i;
         tp->state = StTermIdle;
         npuTipInputReset(tp);
         }
 
-    /*
-    **  Initialise network.
-    */
-    npuNetInit(TRUE);
-
 #if DEBUG
-    npuTipLog = fopen("tiplog.txt", "wt");
     if (npuTipLog == NULL)
         {
-        logDtError(LogErrorLocation, "tiplog.txt - aborting\n");
-        exit(1);
+        char fName[32];
+        sprintf(fName, "%stiplog.txt", netDevice->name);
+        npuTipLog = fopen(fName, "wt");
+        if (npuTipLog == NULL)
+            {
+            logDtError(LogErrorLocation, "%s - aborting\n", fName);
+            exit(1);
+            }
         }
 #endif
     }
@@ -414,17 +397,12 @@ void npuTipReset(void)
     */
     for (i = 0; i < MaxTcbs; i++)
         {
-        tp = &npuTcbs[i];
+        tp = &netDevice->tcbs[i];
         memset(tp, 0, sizeof(Tcb));
         tp->cn    = (u8)i;
         tp->state = StTermIdle;
         npuTipInputReset(tp);
         }
-
-    /*
-    **  Re-initialise network.
-    */
-    npuNetInit(FALSE);
     }
 
 /*--------------------------------------------------------------------------
@@ -441,9 +419,9 @@ Tcb *npuTipFindFreeTcb(void)
 
     for (i = 1; i < MaxTcbs; i++)
         {
-        if (npuTcbs[i].state == StTermIdle)
+        if (netDevice->tcbs[i].state == StTermIdle)
             {
-            return &npuTcbs[i];
+            return &netDevice->tcbs[i];
             }
         }
 
@@ -461,7 +439,7 @@ Tcb *npuTipFindFreeTcb(void)
 **------------------------------------------------------------------------*/
 Tcb *npuTipFindTcbForCN(u8 cn)
     {
-    return &npuTcbs[cn];
+    return &netDevice->tcbs[cn];
     }
 
 /*--------------------------------------------------------------------------
@@ -476,10 +454,13 @@ Tcb *npuTipFindTcbForCN(u8 cn)
 **------------------------------------------------------------------------*/
 void npuTipProcessBuffer(NpuBuffer *bp, int priority)
     {
-    u8         *block = bp->data;
+    u8         *block;
+    u8         buf[4];
     Tcb        *tp;
     u8         cn;
     bool       last;
+
+    block = bp->data;
 
     /*
     **  Find associated terminal control block.
@@ -511,14 +492,9 @@ void npuTipProcessBuffer(NpuBuffer *bp, int priority)
     switch (block[BlkOffBTBSN] & BlkMaskBT)
         {
     case BtHTRINIT:
-        ackInitBt[BlkOffCN] = block[BlkOffCN];
-        npuBipRequestUplineCanned(ackInitBt, sizeof(ackInitBt));
-
-        respondToInitBt[BlkOffCN] = block[BlkOffCN];
-        npuBipRequestUplineCanned(respondToInitBt, sizeof(respondToInitBt));
-
-        requestInitBt[BlkOffCN] = block[BlkOffCN];
-        npuBipRequestUplineCanned(requestInitBt, sizeof(requestInitBt));
+        npuBipRequestUplineStatic(ackInitBt, sizeof(ackInitBt), BlkOffCN, block[BlkOffCN]);
+        npuBipRequestUplineStatic(respondToInitBt, sizeof(respondToInitBt), BlkOffCN, block[BlkOffCN]);
+        npuBipRequestUplineStatic(requestInitBt, sizeof(requestInitBt), BlkOffCN, block[BlkOffCN]);
         break;
 
     case BtHTNINIT:
@@ -531,12 +507,20 @@ void npuTipProcessBuffer(NpuBuffer *bp, int priority)
         case PfcCTRL:
             switch (block[BlkOffSfc])
                 {
-            case SfcCHAR:  // Define CCP terminal characteristics
+            case SfcDEF:   // Define CCP terminal characteristics by command
+                npuTipParseCcpCommands(block + BlkOffP3, bp->numBytes - BlkOffP3, tp);
+                break;
+
+            case SfcCHAR:  // Define CCP terminal characteristics by FN/FV pairs
                 npuTipParseFnFv(block + BlkOffP3, bp->numBytes - BlkOffP3, tp);
                 break;
 
             case SfcCTD:   // Define CDCNet terminal characteristics
                 npuTipParseAnAvList(block + BlkOffP3, bp->numBytes - BlkOffP3, tp);
+                break;
+
+            case SfcRTC:   // Request CCP terminal characteristics
+                npuTipSendFnFvList(block + BlkOffP3, bp->numBytes - BlkOffP3, tp);
                 break;
 
             case SfcRCC:   // Request CDCNet terminal characteristics
@@ -547,6 +531,7 @@ void npuTipProcessBuffer(NpuBuffer *bp, int priority)
 #if DEBUG
                 fprintf(npuTipLog, "Unrecognized SFC for PfcCTRL: %02x\n", block[BlkOffSfc]);
 #endif
+                fprintf(stderr, "\n(npu_tip) Unrecognized SFC for PfcCTRL: %02x\n", block[BlkOffSfc]);
                 break;
                 }
             break;
@@ -627,10 +612,8 @@ void npuTipProcessBuffer(NpuBuffer *bp, int priority)
         /*
         **  Acknowledge any command (although most are ignored).
         */
-        blockAck[BlkOffCN]     = block[BlkOffCN];
-        blockAck[BlkOffBTBSN] &= BlkMaskBT;
-        blockAck[BlkOffBTBSN] |= block[BlkOffBTBSN] & (BlkMaskBSN << BlkShiftBSN);
-        npuBipRequestUplineCanned(blockAck, sizeof(blockAck));
+        buf[BlkOffBTBSN] = BtHTBACK | (block[BlkOffBTBSN] & (BlkMaskBSN << BlkShiftBSN));
+        npuBipRequestUplineStatic(buf, sizeof(buf), BlkOffCN, block[BlkOffCN]);
         break;
 
     case BtHTBLK:
@@ -656,10 +639,8 @@ void npuTipProcessBuffer(NpuBuffer *bp, int priority)
             default:
                 logDtError(LogErrorLocation, "Downline data for unrecognized TIP type %u on connection %u\n",
                            tp->tipType, tp->cn);
-                blockAck[BlkOffCN]     = block[BlkOffCN];
-                blockAck[BlkOffBTBSN] &= BlkMaskBT;
-                blockAck[BlkOffBTBSN] |= block[BlkOffBTBSN] & (BlkMaskBSN << BlkShiftBSN);
-                npuBipRequestUplineCanned(blockAck, sizeof(blockAck));
+                buf[BlkOffBTBSN] = BtHTBACK | (block[BlkOffBTBSN] & (BlkMaskBSN << BlkShiftBSN));
+                npuBipRequestUplineStatic(buf, sizeof(buf), BlkOffCN, block[BlkOffCN]);
                 break;
                 }
             }
@@ -669,10 +650,8 @@ void npuTipProcessBuffer(NpuBuffer *bp, int priority)
             **  Handle possible race condition while not fully connected. Acknowledge any
             **  packets arriving during this time, but discard the contents.
             */
-            blockAck[BlkOffCN]     = block[BlkOffCN];
-            blockAck[BlkOffBTBSN] &= BlkMaskBT;
-            blockAck[BlkOffBTBSN] |= block[BlkOffBTBSN] & (BlkMaskBSN << BlkShiftBSN);
-            npuBipRequestUplineCanned(blockAck, sizeof(blockAck));
+            buf[BlkOffBTBSN] = BtHTBACK | (block[BlkOffBTBSN] & (BlkMaskBSN << BlkShiftBSN));
+            npuBipRequestUplineStatic(buf, sizeof(buf), BlkOffCN, block[BlkOffCN]);
             }
         break;
 
@@ -695,10 +674,8 @@ void npuTipProcessBuffer(NpuBuffer *bp, int priority)
         */
         tp->xoff = FALSE;
         npuTipDiscardOutputQ(tp);
-        intrRsp[BlkOffCN]     = block[BlkOffCN];
-        intrRsp[BlkOffBTBSN] &= BlkMaskBT;
-        intrRsp[BlkOffBTBSN] |= block[BlkOffBTBSN] & (BlkMaskBSN << BlkShiftBSN);
-        npuBipRequestUplineCanned(intrRsp, sizeof(intrRsp));
+        buf[BlkOffBTBSN] = BtHTICMR | (block[BlkOffBTBSN] & (BlkMaskBSN << BlkShiftBSN));
+        npuBipRequestUplineStatic(buf, sizeof(buf), BlkOffCN, block[BlkOffCN]);
         break;
 
     case BtHTICMR:
@@ -809,7 +786,9 @@ void npuTipSetupTerminalClass(Tcb *tp, u8 tc)
 **------------------------------------------------------------------------*/
 bool npuTipParseFnFv(u8 *mp, int len, Tcb *tp)
     {
-    TipParams *pp = &tp->params;
+    TipParams *pp;
+
+    pp = &tp->params;
 
     while (len > 0)
         {
@@ -1082,7 +1061,7 @@ bool npuTipParseFnFv(u8 *mp, int len, Tcb *tp)
 
         default:
 #if DEBUG
-            fprintf(npuTipLog, "Unknown FN/FV (%d/%d)[%02x/%02x]\n", mp[0], mp[1], mp[0], mp[1]);
+            fprintf(npuTipLog, "%.7s unknown FN/FV (%d/%d)[0x%02x/0x%02x]\n", tp->termName, mp[0], mp[1], mp[0], mp[1]);
 #endif
             break;
             }
@@ -1122,8 +1101,8 @@ void npuTipInputReset(Tcb *tp)
     /*
     **  Build upline data header.
     */
-    *mp++ = npuSvmCouplerNode;                              // DN
-    *mp++ = npuSvmNpuNode;                                  // SN
+    *mp++ = netDevice->couplerNode;                         // DN
+    *mp++ = netDevice->npuNode;                             // SN
     *mp++ = tp->cn;                                         // CN
     *mp++ = (u8)(BtHTMSG | (tp->uplineBsn << BlkShiftBSN)); // BT=MSG
     *mp++ = 0;                                              // DBC
@@ -1163,8 +1142,8 @@ void npuTipSendUserBreak(Tcb *tp, u8 bt)
     **  Build upline ICMD.
     */
     mp    = tp->inBuf;
-    *mp++ = npuSvmCouplerNode;                               // DN
-    *mp++ = npuSvmNpuNode;                                   // SN
+    *mp++ = netDevice->couplerNode;                          // DN
+    *mp++ = netDevice->npuNode;                              // SN
     *mp++ = tp->cn;                                          // CN
     *mp++ = (u8)(BtHTICMD | (tp->uplineBsn << BlkShiftBSN)); // BT=BRK
     *mp++ = (u8)((1 << (bt - 1)) + 2);
@@ -1187,8 +1166,8 @@ void npuTipSendUserBreak(Tcb *tp, u8 bt)
     **  Build upline BI/MARK.
     */
     mp    = tp->inBuf;
-    *mp++ = npuSvmCouplerNode;                              // DN
-    *mp++ = npuSvmNpuNode;                                  // SN
+    *mp++ = netDevice->couplerNode;                         // DN
+    *mp++ = netDevice->npuNode;                             // SN
     *mp++ = tp->cn;                                         // CN
     *mp++ = (u8)(BtHTCMD | (tp->uplineBsn << BlkShiftBSN)); // BT=BRK
     *mp++ = PfcBI;
@@ -1222,16 +1201,15 @@ void npuTipSendUserBreak(Tcb *tp, u8 bt)
 **------------------------------------------------------------------------*/
 void npuTipDiscardOutputQ(Tcb *tp)
     {
+    u8        buf[4];
     NpuBuffer *bp;
 
     while ((bp = npuBipQueueExtract(&tp->outputQ)) != NULL)
         {
         if (bp->blockSeqNo != 0)
             {
-            blockAck[BlkOffCN]     = tp->cn;
-            blockAck[BlkOffBTBSN] &= BlkMaskBT;
-            blockAck[BlkOffBTBSN] |= bp->blockSeqNo;
-            npuBipRequestUplineCanned(blockAck, sizeof(blockAck));
+            buf[BlkOffBTBSN] = BtHTBACK | bp->blockSeqNo;
+            npuBipRequestUplineStatic(buf, sizeof(buf), BlkOffCN, tp->cn);
             }
 
         npuBipBufRelease(bp);
@@ -1250,10 +1228,10 @@ void npuTipDiscardOutputQ(Tcb *tp)
 **------------------------------------------------------------------------*/
 void npuTipNotifySent(Tcb *tp, u8 blockSeqNo)
     {
-    blockAck[BlkOffCN]     = tp->cn;
-    blockAck[BlkOffBTBSN] &= BlkMaskBT;
-    blockAck[BlkOffBTBSN] |= blockSeqNo & (BlkMaskBSN << BlkShiftBSN);
-    npuBipRequestUplineCanned(blockAck, sizeof(blockAck));
+    u8 buf[4];
+
+    buf[BlkOffBTBSN] = BtHTBACK | (blockSeqNo & (BlkMaskBSN << BlkShiftBSN));
+    npuBipRequestUplineStatic(buf, sizeof(buf), BlkOffCN, tp->cn);
     }
 
 /*
@@ -1277,6 +1255,206 @@ void npuTipNotifySent(Tcb *tp, u8 blockSeqNo)
 static void npuTipNotifyAck(Tcb *tp, u8 bsn)
     {
     // Do nothing for now
+    }
+
+/*--------------------------------------------------------------------------
+**  Purpose:        Parse a CCP terminal characteristics key/value pair
+**
+**  Parameters:     Name        Description.
+**                  key         Pointer to CCP command keyword
+**                  value       Pointer to CCP command value
+**                  tp          Pointer to TCB
+**
+**  Returns:        Nothing.
+**
+**------------------------------------------------------------------------*/
+static void npuTipParseCcpCommand(char *key, char *value, Tcb *tp)
+    {
+    TipParams *pp;
+
+    pp = &tp->params;
+
+#if DEBUG
+    fprintf(npuTipLog, "%.7s %s=%s\n", tp->termName, key, value);
+#endif
+
+    if (strcasecmp(key, "AL") == 0)
+        {
+        pp->fvAbortBlock = *value;
+        }
+    else if (strcasecmp(key, "B1") == 0)
+        {
+        pp->fvUserBreak1 = *value;
+        }
+    else if (strcasecmp(key, "B2") == 0)
+        {
+        pp->fvUserBreak2 = *value;
+        }
+    else if (strcasecmp(key, "BS") == 0)
+        {
+        pp->fvBS = *value;
+        }
+    else if (strcasecmp(key, "CI") == 0)
+        {
+        pp->fvCI = (u8)strtol(value, NULL, 10);
+        }
+    else if (strcasecmp(key, "CN") == 0)
+        {
+        pp->fvCN = *value;
+        }
+    else if (strcasecmp(key, "CT") == 0)
+        {
+        pp->fvCT = *value;
+        }
+    else if (strcasecmp(key, "DL") == 0)
+        {
+        pp->fvXCharFlag = *value;
+        }
+    else if (strcasecmp(key, "EP") == 0)
+        {
+        pp->fvEchoplex = *value == 'Y';
+        }
+    else if (strcasecmp(key, "IN") == 0)
+        {
+        if (strcasecmp(value, "KB") == 0)
+            {
+            pp->fvInputDevice = 0;
+            pp->fvXCharFlag   = 0;
+            }
+        else if (strcasecmp(value, "XK") == 0)
+            {
+            pp->fvInputDevice = 0;
+            pp->fvXCharFlag   = 1;
+            }
+        else if (strcasecmp(value, "PT") == 0)
+            {
+            pp->fvInputDevice = 1;
+            pp->fvXCharFlag   = 0;
+            }
+        else if (strcasecmp(value, "XP") == 0)
+            {
+            pp->fvInputDevice = 1;
+            pp->fvXCharFlag   = 1;
+            }
+        else if (strcasecmp(value, "X") == 0)
+            {
+            pp->fvXCharFlag = 1;
+            }
+        }
+    else if (strcasecmp(key, "LI") == 0)
+        {
+        pp->fvLI = (u8)strtol(value, NULL, 10);
+        }
+    else if (strcasecmp(key, "OP") == 0)
+        {
+        if (strcasecmp(value, "PR") == 0)
+	    {
+            pp->fvOutputDevice = 0;
+            }
+        else if (strcasecmp(value, "DI") == 0)
+	    {
+            pp->fvOutputDevice = 1;
+            }
+        else if (strcasecmp(value, "PT") == 0)
+	    {
+            pp->fvOutputDevice = 2;
+            }
+        }
+    else if (strcasecmp(key, "PA") == 0)
+        {
+        if (strcasecmp(value, "Z") == 0)
+	    {
+            pp->fvParity = 0;
+	    }
+        else if (strcasecmp(value, "O") == 0)
+	    {
+            pp->fvParity = 1;
+	    }
+        else if (strcasecmp(value, "E") == 0)
+	    {
+            pp->fvParity = 2;
+	    }
+        else if (strcasecmp(value, "N") == 0)
+	    {
+            pp->fvParity = 3;
+	    }
+        }
+    else if (strcasecmp(key, "PG") == 0)
+        {
+        pp->fvPG = *value == 'Y';
+        }
+    else if (strcasecmp(key, "PL") == 0)
+        {
+        pp->fvPL = (u8)strtol(value, NULL, 10);
+        }
+    else if (strcasecmp(key, "PW") == 0)
+        {
+        pp->fvPW = (u8)strtol(value, NULL, 10);
+        }
+    else if (strcasecmp(key, "SE") == 0)
+        {
+        pp->fvSpecialEdit = *value == 'Y';
+        }
+    else if (strcasecmp(key, "TC") == 0)
+        {
+        pp->fvTC = (u8)strtol(value, NULL, 10);
+        npuTipSetupTerminalClass(tp, pp->fvTC);
+        }
+    }
+
+/*--------------------------------------------------------------------------
+**  Purpose:        Parse a string of CCP terminal characteristics commands
+**
+**  Parameters:     Name        Description.
+**                  mp          Pointer to command string sequence
+**                  len         Length of the sequence
+**                  tp          Pointer to TCB
+**
+**  Returns:        Nothing.
+**
+**------------------------------------------------------------------------*/
+static void npuTipParseCcpCommands(u8 *mp, int len, Tcb *tp)
+    {
+    u8 *dp;
+    u8 key[3];
+    u8 klen;
+    u8 *limit;
+    u8 ncc;
+    u8 value[33];
+    u8 vlen;
+
+    ncc   = tp->params.fvCT;
+    limit = mp + len;
+    if (*mp != ncc) return;
+    while (mp < limit && *mp == ncc)
+        {
+        mp += 1; // advance past network control character
+        //
+        //  Get 2-character keyword
+        //
+        dp   = key;
+        klen = 0;
+        while (mp < limit && *mp != '=' && klen < 2)
+            {
+            *dp++ = *mp++;
+            klen += 1;
+            }
+        if (klen != 2 || *mp != '=') return;
+        *dp = '\0';
+        //
+        //  Get the value
+        //
+        dp  = value;
+        vlen = 0;
+        mp += 1;
+        while (mp < limit && *mp != ncc && vlen < (sizeof(value) - 1))
+            {
+            *dp++ = *mp++;
+            vlen += 1;
+            }
+        *dp = '\0';
+        npuTipParseCcpCommand((char *)key, (char *)value, tp);
+        }
     }
 
 /*--------------------------------------------------------------------------
@@ -1532,6 +1710,7 @@ static void npuTipParseAnAvList(u8 *mp, int len, Tcb *tp)
 static void npuTipSendAnAvList(u8 *mp, int len, Tcb *tp)
     {
     u8 an;
+    u8 buf[1024];
     u8 ch;
     u8 *dp;
     u8 sz;
@@ -1541,8 +1720,7 @@ static void npuTipSendAnAvList(u8 *mp, int len, Tcb *tp)
         mp  = defaultANList;
         len = sizeof(defaultANList);
         }
-    rccRsp[BlkOffCN] = tp->cn;
-    dp                 = rccRsp + BlkOffP3;
+    dp = &buf[BlkOffP3];
     while (len-- > 0)
         {
         an    = *mp++;
@@ -1742,13 +1920,304 @@ static void npuTipSendAnAvList(u8 *mp, int len, Tcb *tp)
             *dp++ = tp->params.fvXTimeout;
             break;
         default:
-            rccRspA[BlkOffCN] = tp->cn;
-            rccRspA[BlkOffP3] = an;
-            npuBipRequestUplineCanned(rccRspA, sizeof(rccRspA));
+            buf[BlkOffBTBSN] = BtHTCMD;
+            buf[BlkOffPfc]   = PfcCTRL;
+            buf[BlkOffSfc]   = SfcRCC | SfcErr;
+            buf[BlkOffP3]    = an;
+            npuBipRequestUplineStatic(buf, BlkOffP3 + 1, BlkOffCN, tp->cn);
             return;
             }
         }
-    npuBipRequestUplineCanned(rccRsp, (int)(dp - rccRsp));
+    buf[BlkOffBTBSN] = BtHTCMD;
+    buf[BlkOffPfc]   = PfcCTRL;
+    buf[BlkOffSfc]   = SfcCCD;
+    npuBipRequestUplineStatic(buf, (int)(dp - buf), BlkOffCN, tp->cn);
+    }
+
+/*--------------------------------------------------------------------------
+**  Purpose:        Respond to a request for CCP terminal characteristics
+**
+**  Parameters:     Name        Description.
+**                  mp          Pointer to field number/field value sequence
+**                  len         Length of the FN/FV sequence
+**                  tp          Pointer to TCB
+**
+**  Returns:        Nothing.
+**
+**------------------------------------------------------------------------*/
+static void npuTipSendFnFvList(u8 *mp, int len, Tcb *tp)
+    {
+    u8 buf[1024];
+    u8 *dp;
+    TipParams *pp;
+
+    dp = &buf[BlkOffP3];
+    pp = &tp->params;
+
+    while (len > 0)
+        {
+        *dp++ = *mp;
+        switch (*mp)
+            {
+        case FnTdAbortBlock:     // Abort block character
+            *dp = pp->fvAbortBlock;
+            break;
+
+        case FnTdBlockFactor:    // Blocking factor; multiple of 100 chars (upline block)
+            *dp = pp->fvBlockFactor;
+            break;
+
+        case FnTdBreakAsUser:    // Break as user break 1; yes (1), no (0)
+            *dp = pp->fvBreakAsUser;
+            break;
+
+        case FnTdBS:             // Backspace character
+            *dp = pp->fvBS;
+            break;
+
+        case FnTdUserBreak1:     // User break 1 character
+            *dp = pp->fvUserBreak1;
+            break;
+
+        case FnTdUserBreak2:     // User break 2 character
+            *dp = pp->fvUserBreak2;
+            break;
+
+        case FnTdEnaXUserBreak:  // Enable transparent user break commands; yes (1), no (0)
+            *dp = pp->fvEnaXUserBreak;
+            break;
+
+        case FnTdCI:             // Carriage return idle count
+            *dp = pp->fvCI;
+            break;
+
+        case FnTdCIAuto:         // Carriage return idle count - TIP calculates suitable number
+            *dp = pp->fvCIAuto;
+            break;
+
+        case FnTdCN:             // Cancel character
+            *dp = pp->fvCN;
+            break;
+
+        case FnTdCursorPos:      // Cursor positioning; yes (1), no (0)
+            *dp = pp->fvCursorPos;
+            break;
+
+        case FnTdCT:             // Network control character
+            *dp = pp->fvCT;
+            break;
+
+        case FnTdXCharFlag:      // Transparent input delimiter character specified flag; yes (1), no (0)
+            *dp = pp->fvXCharFlag;
+            break;
+
+        case FnTdXCntMSB:        // Transparent input delimiter count MSB
+            *dp = (u8)(pp->fvXCnt >> 8);
+            break;
+
+        case FnTdXCntLSB:        // Transparent input delimiter count LSB
+            *dp = (u8)(pp->fvXCnt & Mask8);
+            break;
+
+        case FnTdXChar:          // Transparent input delimiter character
+            *dp = pp->fvXChar;
+            break;
+
+        case FnTdXTimeout:       // Transparent input delimiter timeout; yes (1), no (0)
+            *dp = pp->fvXTimeout;
+            break;
+
+        case FnTdXModeMultiple:  // Transparent input mode; multiple (1), single (0)
+            *dp = pp->fvXModeMultiple;
+            break;
+
+        case FnTdEOB:            // End of block character
+            *dp = pp->fvEOB;
+            break;
+
+        case FnTdEOBterm:        // End of block terminator; EOL (1), EOB (2)
+            *dp = pp->fvEOBterm;
+            break;
+
+        case FnTdEOBCursorPos:   // EOB cursor pos; no (0), CR (1), LF (2), CR & LF (3)
+            *dp = pp->fvEOBCursorPos;
+            break;
+
+        case FnTdEOL:            // End of line character
+            *dp = pp->fvEOL;
+            break;
+
+        case FnTdEOLTerm:        // End of line terminator; EOL (1), EOB (2)
+            *dp = pp->fvEOLTerm;
+            break;
+
+        case FnTdEOLCursorPos:   // EOL cursor pos; no (0), CR (1), LF (2), CR & LF (3)
+            *dp = pp->fvEOLCursorPos;
+            break;
+
+        case FnTdEchoplex:       // Echoplex mode
+            *dp = pp->fvEchoplex;
+            break;
+
+        case FnTdFullASCII:      // Full ASCII input; yes (1), no (0)
+            *dp = pp->fvFullASCII;
+            break;
+
+        case FnTdInFlowControl:  // Input flow control; yes (1), no (0)
+            *dp = pp->fvInFlowControl;
+            break;
+
+        case FnTdXInput:         // Transparent input; yes (1), no (0)
+            *dp = pp->fvXInput;
+            break;
+
+        case FnTdInputDevice:    // Keyboard (0), paper tape (1), block mode (2)
+            *dp = pp->fvInputDevice;
+            break;
+
+        case FnTdLI:             // Line feed idle count
+            *dp = pp->fvLI;
+            break;
+
+        case FnTdLIAuto:         // Line feed idle count - TIP calculates suitable number; yes (1), no (0)
+            *dp = pp->fvLIAuto;
+            break;
+
+        case FnTdLockKeyboard:   // Lockout unsolicited input from keyboard; yes (1), no (0)
+            *dp = pp->fvLockKeyboard;
+            break;
+
+        case FnTdOutFlowControl: // Output flow control; yes (1), no (0)
+            *dp = pp->fvOutFlowControl;
+            break;
+
+        case FnTdOutputDevice:   // Printer (0), display (1), paper tape (2)
+            *dp = pp->fvOutputDevice;
+            break;
+
+        case FnTdParity:         // Zero (0), odd (1), even (2), none (3), ignore (4)
+            *dp = pp->fvParity;
+            break;
+
+        case FnTdPG:             // Page waiting; yes (1), no (0)
+            *dp = pp->fvPG;
+            break;
+
+        case FnTdPL:             // Page length in lines; 0, 8 - FF
+            *dp = pp->fvPL;
+            break;
+
+        case FnTdPW:             // Page width in columns; 0, 20 - FF
+            *dp = pp->fvPW;
+            break;
+
+        case FnTdSpecialEdit:    // Special editing mode; yes (1), no (0)
+            *dp = pp->fvSpecialEdit;
+            break;
+
+        case FnTdTC:             // Terminal class
+            *dp = pp->fvTC;
+            break;
+
+        case FnTdXStickyTimeout: // Sticky transparent input forward on timeout; yes (1), no (0)
+            *dp = pp->fvXStickyTimeout;
+            break;
+
+        case FnTdXModeDelimiter: // Transparent input mode delimiter character
+            *dp = pp->fvXModeDelimiter;
+            break;
+
+        case FnTdDuplex:         // full (1), half (0)
+            *dp = pp->fvDuplex;
+            break;
+
+        case FnTdUBZMSB:         // Terminal transmission block size MSB
+            *dp = (u8)(pp->fvUBZ >> 8);
+            break;
+
+        case FnTdUBZLSB:         // Terminal transmission block size LSB
+            *dp = (u8)(pp->fvUBZ & Mask8);
+            break;
+
+        case FnTdSolicitInput:   // yes (1), no (0)
+            *dp = pp->fvSolicitInput;
+            break;
+
+        case FnTdCIDelay:        // Carriage return idle delay in 4 ms increments
+            *dp = pp->fvCIDelay;
+            break;
+
+        case FnTdLIDelay:        // Line feed idle delay in 4 ms increments
+            *dp = pp->fvLIDelay;
+            break;
+
+        case FnTdHostNode:       // Selected host node
+            *dp = pp->fvHostNode;
+            break;
+
+        case FnTdAutoConnect:    // yes (1), no (0)
+            *dp = pp->fvAutoConnect;
+            break;
+
+        case FnTdPriority:       // Terminal priority
+            *dp = pp->fvPriority;
+            break;
+
+        case FnTdUBL:            // Upline block count limit
+            *dp = pp->fvUBL;
+            break;
+
+        case FnTdABL:            // Application block count limit
+            *dp = pp->fvABL;
+            break;
+
+        case FnTdDBL:            // Downline block count limit
+            *dp = pp->fvDBL;
+            break;
+
+        case FnTdDBZMSB:         // Downline block size MSB
+            *dp = (u8)(pp->fvDBZ >> 8);
+            break;
+
+        case FnTdDBZLSB:         // Downline block size LSB
+            *dp = (u8)(pp->fvDBZ & Mask8);
+            break;
+
+        case FnTdRIC:            // Restricted interactive console (RBF)
+            *dp = pp->fvRIC;
+            break;
+
+        case FnSDT:              // Subdevice type
+            *dp = pp->fvSDT;
+            break;
+
+        case FnDO1:              // Device ordinal
+            *dp = pp->fvDO;
+            break;
+
+        case FnTdEOS:            // End of sequence
+            *dp = pp->avEOS[1];
+            break;
+
+        default:
+#if DEBUG
+            fprintf(npuTipLog, "%.7s unknown FN (%d)[0x%02x]\n", tp->termName, *mp, *mp);
+#endif
+            break;
+            }
+
+        /*
+        **  Advance to next FN/FV pair.
+        */
+        mp  += 2;
+        dp  += 1;
+        len -= 2;
+        }
+
+    buf[BlkOffBTBSN] = BtHTCMD;
+    buf[BlkOffPfc]   = PfcCTRL;
+    buf[BlkOffSfc]   = SfcTCD;
+    npuBipRequestUplineStatic(buf, (int)(dp - buf), BlkOffCN, tp->cn);
     }
 
 /*--------------------------------------------------------------------------
@@ -1806,7 +2275,7 @@ static void npuTipSetupDefaultTc2(void)
     defaultTc2.fvSolicitInput   = FALSE;
     defaultTc2.fvCIDelay        = 0;
     defaultTc2.fvLIDelay        = 0;
-    defaultTc2.fvHostNode       = npuSvmCouplerNode;
+    defaultTc2.fvHostNode       = netDevice->couplerNode;
     defaultTc2.fvAutoConnect    = FALSE;
     defaultTc2.fvPriority       = 1;
     defaultTc2.fvUBL            = 7;
@@ -1888,7 +2357,7 @@ static void npuTipSetupDefaultTc3(void)
     defaultTc3.fvSolicitInput   = FALSE;
     defaultTc3.fvCIDelay        = 0;
     defaultTc3.fvLIDelay        = 0;
-    defaultTc3.fvHostNode       = npuSvmCouplerNode;
+    defaultTc3.fvHostNode       = netDevice->couplerNode;
     defaultTc3.fvAutoConnect    = FALSE;
     defaultTc3.fvPriority       = 1;
     defaultTc3.fvUBL            = 7;
@@ -1970,7 +2439,7 @@ static void npuTipSetupDefaultTc7(void)
     defaultTc7.fvSolicitInput   = FALSE;
     defaultTc7.fvCIDelay        = 0;
     defaultTc7.fvLIDelay        = 0;
-    defaultTc7.fvHostNode       = npuSvmCouplerNode;
+    defaultTc7.fvHostNode       = netDevice->couplerNode;
     defaultTc7.fvAutoConnect    = FALSE;
     defaultTc7.fvPriority       = 1;
     defaultTc7.fvUBL            = 7;
@@ -2052,7 +2521,7 @@ static void npuTipSetupDefaultTc9(void)
     defaultTc9.fvSolicitInput   = FALSE;
     defaultTc9.fvCIDelay        = 0;
     defaultTc9.fvLIDelay        = 0;
-    defaultTc9.fvHostNode       = npuSvmCouplerNode;
+    defaultTc9.fvHostNode       = netDevice->couplerNode;
     defaultTc9.fvAutoConnect    = FALSE;
     defaultTc9.fvPriority       = 1;
     defaultTc9.fvUBL            = 7;
@@ -2120,7 +2589,7 @@ static void npuTipSetupDefaultTc14(void)
     defaultTc14.fvSolicitInput   = FALSE;
     defaultTc14.fvCIDelay        = 0;
     defaultTc14.fvLIDelay        = 0;
-    defaultTc14.fvHostNode       = npuSvmCouplerNode;
+    defaultTc14.fvHostNode       = netDevice->couplerNode;
     defaultTc14.fvAutoConnect    = FALSE;
     defaultTc14.fvPriority       = 1;
     defaultTc14.fvUBL            = 7;
@@ -2188,7 +2657,7 @@ static void npuTipSetupDefaultTc28(void)
     defaultTc28.fvSolicitInput   = FALSE;
     defaultTc28.fvCIDelay        = 0;
     defaultTc28.fvLIDelay        = 0;
-    defaultTc28.fvHostNode       = npuSvmCouplerNode;
+    defaultTc28.fvHostNode       = netDevice->couplerNode;
     defaultTc28.fvAutoConnect    = FALSE;
     defaultTc28.fvPriority       = 1;
     defaultTc28.fvUBL            = 7;
@@ -2254,7 +2723,7 @@ static void npuTipSetupDefaultTc29(void)
     defaultTc29.fvSolicitInput   = FALSE;
     defaultTc29.fvCIDelay        = 0;
     defaultTc29.fvLIDelay        = 0;
-    defaultTc29.fvHostNode       = npuSvmCouplerNode;
+    defaultTc29.fvHostNode       = netDevice->couplerNode;
     defaultTc29.fvAutoConnect    = FALSE;
     defaultTc29.fvPriority       = 1;
     defaultTc29.fvUBL            = 7;

@@ -284,6 +284,7 @@ class KermitTransceiver {
     if (i < data.length) {
       this.qrpt = data[i++];
       response.push(this.qrpt);
+      if (this.qrpt === 0x20) this.qrpt = 0;
     }
     if (this.debug) {
       console.log("Negotiated parameters:");
@@ -385,6 +386,7 @@ class KermitTransceiver {
       if (i < data.length)
         this.checkType = data[i++];
       this.qrpt = (i < data.length) ? data[i++] : 0;
+      if (this.qrpt === 0x20) this.qrpt = 0;
       if (this.debug) {
         console.log("Negotiated parameters:");
         console.log(`  maxl: ${this.maxl}`);
@@ -479,6 +481,12 @@ class KermitTransceiver {
       this.disarmResendTimeout();
       this.machine.restoreState();
       if (typeof this.successCallback === "function") this.successCallback();
+      if (this.receivedData.length > 0) {
+        let i = 0;
+        while (i < this.receivedData.length && (this.receivedData[i] === this.CR || this.receivedData[i] === this.LF)) i += 1;
+        if (i < this.receivedData.length) this.machine.receivedDataHandler(this.receivedData.slice(i));
+        if (this.debug) this.logData("Residue: ", this.receivedData.slice(i));
+      }
       break;
     default:
       console.log(`Protocol error: ACK received in state ${this.state}`);
@@ -491,6 +499,12 @@ class KermitTransceiver {
       return String.fromCharCode(b);
     }).join("");
     this.invokeErrorCallback(s);
+    if (this.receivedData.length > 0) {
+      let i = 0;
+      while (i < this.receivedData.length && (this.receivedData[i] === this.CR || this.receivedData[i] === this.LF)) i += 1;
+      if (i < this.receivedData.length) this.machine.receivedDataHandler(this.receivedData.slice(i));
+      if (this.debug) this.logData("Residue: ", this.receivedData.slice(i));
+    }
   }
 
   processRecvdPkt(pkt) {
@@ -661,22 +675,23 @@ class KermitTransceiver {
     this.progressCallback = progressCallback;
     this.fileData = [];
     this.state = this.ST_R_INIT;
-    let receivedPkt = [];
+    this.receivedData = [];
     this.machine.saveState();
     this.machine.receivedDataHandler = data => {
       if (Array.isArray(data)) {
-        receivedPkt = receivedPkt.concat(data);
+        this.receivedData = this.receivedData.concat(data);
       }
       else if (typeof data === "string") {
-        for (let i = 0; i < data.length; i++) receivedPkt.push(data.charCodeAt(i));
+        for (let i = 0; i < data.length; i++) this.receivedData.push(data.charCodeAt(i));
       }
       else {
-        for (let b of data) receivedPkt.push(b);
+        for (let b of data) this.receivedData.push(b);
       }
-      let last = receivedPkt.length - 1;
-      if (last >= 0 && (receivedPkt[last] === this.CR || receivedPkt[last] === this.LF)) {
-        me.processRecvdPkt(receivedPkt);
-        receivedPkt = [];
+      let eop = this.receivedData.indexOf(this.CR);
+      if (eop >= 0) {
+        let pkt = this.receivedData.slice(0, eop + 1);
+        this.receivedData = this.receivedData.slice(eop + 1);
+        me.processRecvdPkt(pkt);
       }
     };
   }
@@ -702,22 +717,23 @@ class KermitTransceiver {
     this.errorCallback = errorCallback;
     this.progressCallback = progressCallback;
     this.state = this.ST_S_INIT;
-    let receivedPkt = [];
+    this.receivedData = [];
     this.machine.saveState();
     this.machine.receivedDataHandler = data => {
       if (Array.isArray(data)) {
-        receivedPkt = receivedPkt.concat(data);
+        this.receivedData = this.receivedData.concat(data);
       }
       else if (typeof data === "string") {
-        for (let i = 0; i < data.length; i++) receivedPkt.push(data.charCodeAt(i));
+        for (let i = 0; i < data.length; i++) this.receivedData.push(data.charCodeAt(i));
       }
       else {
-        for (let b of data) receivedPkt.push(b);
+        for (let b of data) this.receivedData.push(b);
       }
-      let last = receivedPkt.length - 1;
-      if (last >= 0 && (receivedPkt[last] === this.CR || receivedPkt[last] === this.LF)) {
-        me.processRecvdPkt(receivedPkt);
-        receivedPkt = [];
+      let eop = this.receivedData.indexOf(this.CR);
+      if (eop >= 0) {
+        let pkt = this.receivedData.slice(0, eop + 1);
+        this.receivedData = this.receivedData.slice(eop + 1);
+        me.processRecvdPkt(pkt);
       }
     };
     this.sendPkt(this.PKT_INIT, [

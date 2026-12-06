@@ -97,13 +97,12 @@ if (isNjfInstalled) {
   }
 }
 if (isRhpInstalled) {
-  for (const name of Object.keys(rhpTopology)) {
-    if (name === hostID) continue;
-    let node = rhpTopology[name];
-    if (typeof topology[name] !== "undefined" && topology[name].type === "NJE" && node.lid === topology[name].lid) {
+  for (const node of rhpTopology) {
+    if (node.id === hostID) continue;
+    if (typeof topology[node.id] !== "undefined" && topology[node.id].type === "NJE" && node.lid === topology[node.id].lid) {
       node.njeLid = `N${node.lid.substring(1)}`;
     }
-    topology[name] = node;
+    topology[node.id] = node;
   }
 }
 //
@@ -143,7 +142,7 @@ if (typeof customProps["NETWORK"] !== "undefined") {
     let value = line.substring(ei + 1).trim();
     if (key === "SAFNODE") {
       //
-      //  safNode=<host-id>,<relay-host-id>,<lid>
+      //  safNode=<host-id>,<relay-host-id>,<lid>[,<mftype>]
       //
       let items = value.split(",");
       if (items.length >= 3) {
@@ -152,6 +151,9 @@ if (typeof customProps["NETWORK"] !== "undefined") {
           relayHost: items.shift(),
           lid: items.shift()
         };
+        if (items.length > 0) {
+          node.mfType = items.shift();
+        }
         safNodes[node.id] = node;
       }
     }
@@ -162,7 +164,7 @@ if (typeof customProps["NETWORK"] !== "undefined") {
 // Build tables of adjacent and non-adjacent nodes with LIDs
 //
 if (typeof localNode.link !== "undefined"
-    && typeof topology[localNode.link] != "undefined"
+    && typeof topology[localNode.link] !== "undefined"
     && localNode.link !== hostID) {
   let linkNode = topology[localNode.link];
   linkNode.mfType = getMfType(linkNode);
@@ -233,14 +235,60 @@ dtc.connect()
         adjacentPid.lids[node.njeLid] = `NLID,LID=${node.njeLid}.`;
       }
     }
-    localPid.lids[lid]    = `NLID,LID=${lid},AT=STOREF.`;
+    localPid.lids[lid] = `NLID,LID=${lid},AT=STOREF.`;
+  }
+  let nveLids = [];
+  if (dtc.isCyber180()) {
+    //
+    // If this machine is a Cyber 180 and a NOS/VE store-and-forward node
+    // has not been configured explicitly, define one implicitly. Additionally,
+    // arrange to create the LIDVExx file and store it in the SYSTEMX catalog.
+    //
+    let nveNode = null;
+    for (const node of Object.values(safNodes)) {
+      if (node.relayHost === localNode.id && node.mfType === "NOSVE") {
+        nveNode = node;
+        nveLids.push(node.lid);
+      }
+    }
+    if (nveNode === null) {
+      nveNode = {
+        lid: "NVE",
+        relayHost: localNode.id,
+        mfType: "NOSVE",
+        lids: {
+          NVE: "NLID,LID=NVE."
+        }
+      };
+      safNodes["-nve-"] = nveNode;
+      nveLids.push(nveNode.lid);
+    }
   }
   for (const node of Object.values(safNodes)) {
+    let lid = node.lid;
     if (typeof adjacentNodes[node.relayHost] !== "undefined") {
-      let lid = node.lid;
       let adjacentPid = lidConf[adjacentNodes[node.relayHost].lid];
       adjacentPid.lids[lid] = `NLID,LID=${lid}.`;
       localPid.lids[lid]    = `NLID,LID=${lid},AT=STOREF.`;
+    }
+    else if (node.relayHost === localNode.id) {
+      localPid.lids[lid] = `NLID,LID=${lid},AT=STOREF.`;
+      if (typeof lidConf[lid] === "undefined") {
+        let mfType = "UNKNOWN";
+        if (typeof node.mfType !== "undefined") {
+          mfType = node.mfType;
+        }
+        else if (dtc.isCyber180() && node.lid === "NVE") {
+          mfType = "NOSVE";
+        }
+        let defn = {
+          mfType: mfType,
+          comments: ["*", `* ${mfType} NODE`, "*"],
+          lids: {}
+        };
+        defn.lids[lid] = `NLID,LID=${lid}.`;
+        lidConf[lid] = defn;
+      }
     }
   }
   //
@@ -253,7 +301,7 @@ dtc.connect()
   const pids = Object.keys(lidConf).sort();
   for (const pid of pids) {
     let pidDefn = lidConf[pid];
-    if (pid === "NVE" && pidDefn.mfType === "NOSVE") continue; // remove superfluous NVE definition
+    if (!dtc.isCyber180() && pid === "NVE" && pidDefn.mfType === "NOSVE") continue; // remove superfluous NVE definition for non-180 host
     if (typeof pidDefn.comments !== "undefined" && pidDefn.comments.length > 0) {
       lidText = lidText.concat(pidDefn.comments);
     }
@@ -271,20 +319,6 @@ dtc.connect()
   lidText.push("");
   lidText = lidText.join("\n");
   const fileName = `LIDCM${mid}.txt`;
-  //
-  // If a previously created LIDCMxx file exists, and it is less than an hour old,
-  // and its contents are identical to the newly generated text, then assume that
-  // it does not need to be saved on the host again. For example, this can happen
-  // when reconfigure.js is run and more than one of NJF, RHP, or TLF are installed.
-  //
-  if (fs.existsSync(fileName)) {
-    const stat = fs.statSync(fileName);
-    if (Date.now() - stat.ctimeMs < (60 * 60 * 1000)
-        && fs.readFileSync(fileName, "utf8") === lidText) {
-      return promise
-      .then(() => dtc.say(`LIDCM${mid} is already up to date`));
-    }
-  }
   let job = [
     `$COPY,INPUT,LIDCM${mid}.`,
     `$REPLACE,LIDCM${mid}.`
@@ -295,7 +329,7 @@ dtc.connect()
     password: utilities.getPropertyValue(customProps, "PASSWORDS", "INSTALL", "INSTALL"),
     data: lidText
   };
-  return promise
+  promise = promise
   .then(() => dtc.createJobWithOutput(12, 4, job, options))
   .then(() => dtc.say(`Move LIDCM${mid} to SYSTEMX ...`))
   .then(() => dtc.dis([
@@ -309,7 +343,45 @@ dtc.connect()
     fs.writeFileSync(fileName, lidText);
     return Promise.resolve();
   })
-  .then(() => dtc.say(`LIDCM${mid} updated successfully`))
+  .then(() => dtc.say(`LIDCM${mid} updated successfully`));
+  if (nveLids.length > 0) {
+    let lidText = nveLids.join("\n") + "\n";
+    let job     = [
+    `$COPY,INPUT,LIDVE${mid}.`,
+      `$REPLACE,LIDVE${mid}.`
+    ];
+    let options = {
+      jobname: "REPLIDV",
+      username: "INSTALL",
+      password: utilities.getPropertyValue(customProps, "PASSWORDS", "INSTALL", "INSTALL"),
+      data: lidText
+    };
+    promise = promise
+    .then(() => dtc.say(`Create/update LIDVE${mid} ...`))
+    .then(() => {
+      let promise = Promise.resolve();
+      for (const lid of nveLids) {
+        promise = promise
+        .then(() => dtc.say(`  ${lid}`));
+      }
+      return promise;
+    })
+    .then(() => dtc.createJobWithOutput(12, 4, job, options))
+    .then(() => dtc.say(`Move LIDVE${mid} to SYSTEMX ...`))
+    .then(() => dtc.dis([
+      `GET,LIDVE${mid}.`,
+      `PURGE,LIDVE${mid}.`,
+      "SUI,377777.",
+      `REPLACE,LIDVE${mid}.`,
+      `PERMIT,LIDVE${mid},INSTALL=W.`
+    ], "MOVELVE", 1))
+    .then(() => {
+      fs.writeFileSync(fileName, lidText);
+      return Promise.resolve();
+    })
+    .then(() => dtc.say(`LIDVE${mid} updated successfully`));
+  }
+  return promise;
 })
 .then(() => {
   process.exit(0);
@@ -317,5 +389,6 @@ dtc.connect()
 .catch(err => {
   console.log(err);
   if (fs.existsSync(`LIDCM${mid}.txt`)) fs.unlinkSync(`LIDCM${mid}.txt`);
+  if (fs.existsSync(`LIDVE${mid}.txt`)) fs.unlinkSync(`LIDVE${mid}.txt`);
   process.exit(1);
 });
