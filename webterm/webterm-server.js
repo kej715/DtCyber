@@ -93,8 +93,9 @@ const processMachineRequest = (req, res, path) => {
 };
 
 const processMachinesRequest = (req, res, query) => {
-  if (query.machine) {
-    let machine = machineMap[query.machine];
+  let machineName = query.get("machine");
+  if (machineName !== null) {
+    let machine = machineMap[machineName];
     if (machine) {
       let server = {
         host: machine.host,
@@ -103,7 +104,7 @@ const processMachinesRequest = (req, res, query) => {
       };
       let client = new net.Socket();
       let connection = getAvailableConnection();
-      connection.machineName = query.machine;
+      connection.machineName = machineName;
       connection.client = client;
       if (typeof machine.protocol !== "undefined" && machine.protocol.toLowerCase() === "telnet") {
         connection.isTelnetProtocol = true;
@@ -569,9 +570,9 @@ for (const key of Object.keys(machineMap)) {
 
 const httpServer = http.createServer((req, res) => {
   if (req.method === "GET") {
-    let u = url.parse(req.url, true);
+    const u = new URL(req.url, `http://${req.headers.host}`);
     if (u.pathname === "/machines") {
-      processMachinesRequest(req, res, u.query);
+      processMachinesRequest(req, res, u.searchParams);
     }
     else if (/^\/machine\/[^\/]+/.test(u.pathname)) {
       processMachineRequest(req, res, u.pathname);
