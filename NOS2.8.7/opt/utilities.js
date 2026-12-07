@@ -858,7 +858,7 @@ const utilities = {
           //    [,<remote-host-id>,<npu-node>,<local-cla-port>...]
           //
           let items = value.split(",");
-          if (items.length < 9) {
+          if (items.length < 8) {
             throw new Error("Invalid rhpNode definition: at least 9 parameters required");
           }
           let node = {
