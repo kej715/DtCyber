@@ -311,7 +311,7 @@ cd rje-station
 node rjecli examples\nos2.json
 ```
 
-For more information about RJE, see the [README](rje-station) file in the `rje-station`
+For more information about RJE, see the [README](../rje-station/README.md) file in the `rje-station`
 directory.
 
 ### <a id="tlf"></a>TieLine Facility (TLF)
