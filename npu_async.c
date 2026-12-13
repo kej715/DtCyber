@@ -109,11 +109,13 @@
 */
 static void npuAsyncDoFeBefore(u8 fe);
 static void npuAsyncDoFeAfter(u8 fe);
+static void npuAsyncEchoInput(Tcb *tp, u8 *buf, int bufSize);
 static Tcb *npuAsyncFindTcb(Pcb *pcbp);
 static void npuAsyncProcessUplineTransparent(Tcb *tp);
 static void npuAsyncProcessUplineAscii(Tcb *tp);
 static void npuAsyncProcessUplineSpecial(Tcb *tp);
 static void npuAsyncProcessUplineNormal(Tcb *tp);
+static void npuAsyncRequestUplineTransfer(Tcb *tp, u8 *msg, int msgSize);
 
 #if DEBUG
 static void npuAsyncLogBytes(u8 *bytes, int len);
@@ -142,16 +144,18 @@ static u8 fcTofAnsi[]       = "\r\n\033[H";
 static u8 fcTof[]           = "\f";
 static u8 fcClearHomeAnsi[] = "\r\n\033[H\033[J";
 
-static u8  netBEL[]  = { ChrBEL };
-static u8  netLF[]   = { ChrLF };
-static u8  netCR[]   = { ChrCR };
-static u8  netCRLF[] = { ChrCR, ChrLF };
+static u8 iAmHereMessage[]  = "\r\nYes, I am here.\r\n\r\n";
+static u8 netBEL[]          = { ChrBEL };
+static u8 netLF[]           = { ChrLF };
+static u8 netCR[]           = { ChrCR };
+static u8 netCRLF[]         = { ChrCR, ChrLF };
+static u8 netXON[]          = { ChrDC1 };
+static u8 overflowMessage[] = "\r\n*OVERFLOW - INPUT DISCARDED*\r\n";
 
 static thread_local u8 telnetDo[3]   = { TELNET_IAC, TELNET_DO, 0 };
 static thread_local u8 telnetDont[3] = { TELNET_IAC, TELNET_DONT, 0 };
 static thread_local u8 telnetWill[6] = { TELNET_IAC, TELNET_WILL, 0, TELNET_IAC, TELNET_WILL, 0 };
 static thread_local u8 telnetWont[3] = { TELNET_IAC, TELNET_WONT, 0 };
-static u8 iAmHereMessage[] = "\r\nYes, I am here.\r\n\r\n";
 
 static u8 blockResetConnection[] =
     {
@@ -223,6 +227,7 @@ void npuAsyncPresetPcb(Pcb *pcbp)
     {
     pcbp->controls.async.state        = StTelnetData;
     pcbp->controls.async.pendingWills = 0;
+    pcbp->controls.async.xoff         = FALSE;
     pcbp->controls.async.tp           = NULL;
 
 #if DEBUG
@@ -601,6 +606,7 @@ void npuAsyncResetPcb(Pcb *pcbp)
     NpuBuffer *bp;
 
     pcbp->controls.async.state        = StTelnetData;
+    pcbp->controls.async.xoff         = FALSE;
     pcbp->controls.async.pendingWills = 0;
     if (pcbp->controls.async.tp != NULL)
         {
@@ -905,7 +911,6 @@ void npuAsyncProcessDownlineData(Tcb *tp, NpuBuffer *bp, bool last)
 **------------------------------------------------------------------------*/
 void npuAsyncProcessUplineData(Pcb *pcbp)
     {
-    int echoLen;
     Tcb *tp;
 
     tp = npuAsyncFindTcb(pcbp);
@@ -944,11 +949,7 @@ void npuAsyncProcessUplineData(Pcb *pcbp)
     */
     if (!tp->dbcNoEchoplex)
         {
-        echoLen = (int)(echoPtr - echoBuffer);
-        if (echoLen)
-            {
-            npuNetSend(tp, echoBuffer, echoLen);
-            }
+        npuAsyncEchoInput(tp, echoBuffer, (int)(echoPtr - echoBuffer));
         }
     }
 
@@ -982,7 +983,7 @@ void npuAsyncFlushUplineTransparent(Tcb *tp)
     **  Send the upline data.
     */
     tp->inBuf[BlkOffDbc] = DbcTransparent;
-    npuBipRequestUplineCanned(tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
+    npuAsyncRequestUplineTransfer(tp, tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
 #if DEBUG
     fprintf(npuAsyncLog, "Port %02x: send upline transparent data for %.7s, size %ld\n",
             tp->pcbp->claPort, tp->termName, tp->inBufPtr - tp->inBuf);
@@ -992,6 +993,64 @@ void npuAsyncFlushUplineTransparent(Tcb *tp)
 #endif
     npuTipInputReset(tp);
     tp->xInputTimerRunning = FALSE;
+    }
+
+/*--------------------------------------------------------------------------
+**  Purpose:        Handle upline block acknowledgement
+**
+**  Parameters:     Name        Description.
+**                  tcbp        Pointer to TCB
+**                  bsn         Block sequence number of acknowledged block
+**
+**  Returns:        Nothing.
+**
+**------------------------------------------------------------------------*/
+void npuAsyncNotifyAck(Tcb *tp, u8 bsn)
+    {
+    Pcb *pcbp;
+
+    tp->uplineBlockLimit += 1;
+    pcbp                  = tp->pcbp;
+
+#if DEBUG
+    fprintf(npuAsyncLog, "Port %02x: ack received for block %d on %.7s, UBL %d, high water %d\n", pcbp->claPort, bsn, tp->termName, tp->uplineBlockLimit, pcbp->controls.async.highWater);
+#endif
+
+    if (tp->params.fvInFlowControl && tp->uplineBlockLimit == pcbp->controls.async.highWater && pcbp->controls.async.xoff)
+        {
+        npuNetSend(tp, netXON, sizeof(netXON));
+        pcbp->controls.async.xoff = FALSE;
+#if DEBUG
+        fprintf(npuAsyncLog, "Port %02x: x-on queued to %.7s\n", pcbp->claPort, tp->termName);
+#endif
+        }
+    }
+
+/*--------------------------------------------------------------------------
+**  Purpose:        Handle notification of TIP parameter update
+**
+**  Parameters:     Name        Description.
+**                  tp          Pointer to TCB
+**
+**  Returns:        Nothing.
+**
+**------------------------------------------------------------------------*/
+void npuAsyncNotifyParams(Tcb *tp)
+    {
+    Pcb *pcbp;
+
+    pcbp                 = tp->pcbp;
+    tp->uplineBlockLimit = tp->params.fvUBL;
+    if (tp->params.fvUBL > 2)
+        {
+        pcbp->controls.async.highWater = tp->params.fvUBL - 1;
+        pcbp->controls.async.lowWater  = 2;
+        }
+    else
+        {
+        pcbp->controls.async.highWater = tp->params.fvUBL;
+        pcbp->controls.async.lowWater  = 1;
+        }
     }
 
 /*--------------------------------------------------------------------------
@@ -1064,7 +1123,6 @@ void npuAsyncNotifyTermConnect(Tcb *tp)
     Pcb *pcbp;
 
     pcbp = tp->pcbp;
-
     if (pcbp->ncbp->connType == ConnTypeTelnet)
         {
         telnetWill[2] = TELNET_OPT_ECHO;
@@ -1216,6 +1274,29 @@ static void npuAsyncDoFeAfter(u8 fe)
     }
 
 /*--------------------------------------------------------------------------
+**  Purpose:        Echo characters read as input from a terminal
+**
+**  Parameters:     Name        Description.
+**                  tp          pointer to TCB
+**                  buf         pointer to buffer containing input to echo
+**                  bufSize     number of bytes in buffer
+**
+**  Returns:        Nothing.
+**
+**------------------------------------------------------------------------*/
+static void npuAsyncEchoInput(Tcb *tp, u8 *buf, int bufSize)
+    {
+    if (npuBipBufFree() > 20)
+        {
+        npuNetSend(tp, buf, bufSize);
+        }
+    else
+        {
+        logDtError(LogErrorLocation, "Insufficient free buffers (%d) to echo input to %.7s\n", npuBipBufFree(), tp->termName);
+        }
+    }
+
+/*--------------------------------------------------------------------------
 **  Purpose:        Find the TCB assoicated with a given PCB
 **
 **  Parameters:     Name        Description.
@@ -1307,7 +1388,7 @@ static void npuAsyncProcessUplineTransparent(Tcb *tp)
             **  Send the upline data.
             */
             tp->inBuf[BlkOffDbc] = DbcTransparent;
-            npuBipRequestUplineCanned(tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
+            npuAsyncRequestUplineTransfer(tp, tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
 #if DEBUG
             fprintf(npuAsyncLog, "Port %02x: transparent mode termination character (%02x) detected on %.7s\n", pcbp->claPort, ch, tp->termName);
             fprintf(npuAsyncLog, "Port %02x: send upline transparent data for %.7s, size %ld\n",
@@ -1323,7 +1404,7 @@ static void npuAsyncProcessUplineTransparent(Tcb *tp)
             {
             *tp->inBufPtr++      = ch;
             tp->inBuf[BlkOffDbc] = DbcTransparent;
-            npuBipRequestUplineCanned(tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
+            npuAsyncRequestUplineTransfer(tp, tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
 #if DEBUG
             fprintf(npuAsyncLog, "Port %02x: User Break2 (%02x) detected on %.7s\n", pcbp->claPort, ch, tp->termName);
             fprintf(npuAsyncLog, "Port %02x: send upline transparent data for %.7s, size %ld\n",
@@ -1351,7 +1432,7 @@ static void npuAsyncProcessUplineTransparent(Tcb *tp)
                 **  Send the upline data.
                 */
                 tp->inBuf[BlkOffDbc] = DbcTransparent;
-                npuBipRequestUplineCanned(tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
+                npuAsyncRequestUplineTransfer(tp, tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
 #if DEBUG
                 if (n >= tp->params.fvXCnt)
                     {
@@ -1394,7 +1475,6 @@ static void npuAsyncProcessUplineTransparent(Tcb *tp)
 static void npuAsyncProcessUplineAscii(Tcb *tp)
     {
     u8  *dp;
-    int echoLen;
     int len;
     u8  ch;
     Pcb *pcbp;
@@ -1457,7 +1537,7 @@ static void npuAsyncProcessUplineAscii(Tcb *tp)
             **  EOL or Cancel entered - send the input upline.
             */
             *tp->inBufPtr++ = ch;
-            npuBipRequestUplineCanned(tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
+            npuAsyncRequestUplineTransfer(tp, tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
 #if DEBUG
             fprintf(npuAsyncLog, "Port %02x: send upline ASCII data for %.7s, size %ld\n",
                     pcbp->claPort, tp->termName, tp->inBufPtr - tp->inBuf);
@@ -1479,12 +1559,8 @@ static void npuAsyncProcessUplineAscii(Tcb *tp)
                 }
             else
                 {
-                echoLen = (int)(echoPtr - echoBuffer);
-                if (echoLen)
-                    {
-                    npuNetSend(tp, echoBuffer, echoLen);
-                    echoPtr = echoBuffer;
-                    }
+                npuAsyncEchoInput(tp, echoBuffer, (int)(echoPtr - echoBuffer));
+                echoPtr = echoBuffer;
                 }
 
             /*
@@ -1538,7 +1614,7 @@ static void npuAsyncProcessUplineAscii(Tcb *tp)
             **  Send long lines.
             */
             tp->inBuf[BlkOffBTBSN] = (u8)(BtHTBLK | (tp->uplineBsn << BlkShiftBSN));
-            npuBipRequestUplineCanned(tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
+            npuAsyncRequestUplineTransfer(tp, tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
 #if DEBUG
             fprintf(npuAsyncLog, "Port %02x: send upline long ASCII data for %.7s, size %ld\n",
                     pcbp->claPort, tp->termName, tp->inBufPtr - tp->inBuf);
@@ -1562,7 +1638,6 @@ static void npuAsyncProcessUplineAscii(Tcb *tp)
 static void npuAsyncProcessUplineSpecial(Tcb *tp)
     {
     u8  *dp;
-    int echoLen;
     int len;
     u8  ch;
     int i;
@@ -1659,13 +1734,13 @@ static void npuAsyncProcessUplineSpecial(Tcb *tp)
             *echoPtr++ = '*';
             *echoPtr++ = '\r';
             *echoPtr++ = '\n';
-            npuNetSend(tp, echoBuffer, (int)(echoPtr - echoBuffer));
+            npuAsyncEchoInput(tp, echoBuffer, (int)(echoPtr - echoBuffer));
 
             /*
             **  Send the line, but signal the cancel character.
             */
             tp->inBuf[BlkOffDbc] = DbcCancel;
-            npuBipRequestUplineCanned(tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
+            npuAsyncRequestUplineTransfer(tp, tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
 #if DEBUG
             fprintf(npuAsyncLog, "Port %02x: send upline special data for %.7s, size %ld\n",
                     pcbp->claPort, tp->termName, tp->inBufPtr - tp->inBuf);
@@ -1709,7 +1784,7 @@ static void npuAsyncProcessUplineSpecial(Tcb *tp)
             /*
             **  EOL entered - send the input upline.
             */
-            npuBipRequestUplineCanned(tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
+            npuAsyncRequestUplineTransfer(tp, tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
 #if DEBUG
             fprintf(npuAsyncLog, "Port %02x: send upline special data for %.7s, size %ld\n",
                     pcbp->claPort, tp->termName, tp->inBufPtr - tp->inBuf);
@@ -1731,12 +1806,8 @@ static void npuAsyncProcessUplineSpecial(Tcb *tp)
                 }
             else
                 {
-                echoLen = (int)(echoPtr - echoBuffer);
-                if (echoLen)
-                    {
-                    npuNetSend(tp, echoBuffer, echoLen);
-                    echoPtr = echoBuffer;
-                    }
+                npuAsyncEchoInput(tp, echoBuffer, (int)(echoPtr - echoBuffer));
+                echoPtr = echoBuffer;
                 }
 
             /*
@@ -1784,7 +1855,7 @@ static void npuAsyncProcessUplineSpecial(Tcb *tp)
             **  Send long lines.
             */
             tp->inBuf[BlkOffBTBSN] = (u8)(BtHTBLK | (tp->uplineBsn << BlkShiftBSN));
-            npuBipRequestUplineCanned(tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
+            npuAsyncRequestUplineTransfer(tp, tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
             npuTipInputReset(tp);
 #if DEBUG
             fprintf(npuAsyncLog, "Port %02x: send upline long special data for %.7s, size %ld\n",
@@ -1808,7 +1879,6 @@ static void npuAsyncProcessUplineSpecial(Tcb *tp)
 static void npuAsyncProcessUplineNormal(Tcb *tp)
     {
     u8  *dp;
-    int echoLen;
     int len;
     u8  ch;
     int i;
@@ -1896,13 +1966,13 @@ static void npuAsyncProcessUplineNormal(Tcb *tp)
             *echoPtr++ = '*';
             *echoPtr++ = '\r';
             *echoPtr++ = '\n';
-            npuNetSend(tp, echoBuffer, (int)(echoPtr - echoBuffer));
+            npuAsyncEchoInput(tp, echoBuffer, (int)(echoPtr - echoBuffer));
 
             /*
             **  Send the line, but signal the cancel character.
             */
             tp->inBuf[BlkOffDbc] = DbcCancel;
-            npuBipRequestUplineCanned(tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
+            npuAsyncRequestUplineTransfer(tp, tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
 #if DEBUG
             fprintf(npuAsyncLog, "Port %02x: send upline normal data for %.7s, size %ld\n",
                     pcbp->claPort, tp->termName, tp->inBufPtr - tp->inBuf);
@@ -1946,7 +2016,7 @@ static void npuAsyncProcessUplineNormal(Tcb *tp)
             /*
             **  EOL entered - send the input upline.
             */
-            npuBipRequestUplineCanned(tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
+            npuAsyncRequestUplineTransfer(tp, tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
 #if DEBUG
             fprintf(npuAsyncLog, "Port %02x: send upline normal data for %.7s, size %ld\n",
                     pcbp->claPort, tp->termName, tp->inBufPtr - tp->inBuf);
@@ -1969,12 +2039,8 @@ static void npuAsyncProcessUplineNormal(Tcb *tp)
                 }
             else
                 {
-                echoLen = (int)(echoPtr - echoBuffer);
-                if (echoLen)
-                    {
-                    npuNetSend(tp, echoBuffer, echoLen);
-                    echoPtr = echoBuffer;
-                    }
+                npuAsyncEchoInput(tp, echoBuffer, (int)(echoPtr - echoBuffer));
+                echoPtr = echoBuffer;
                 }
 
             /*
@@ -2044,7 +2110,7 @@ static void npuAsyncProcessUplineNormal(Tcb *tp)
             **  Send long lines.
             */
             tp->inBuf[BlkOffBTBSN] = (u8)(BtHTBLK | (tp->uplineBsn << BlkShiftBSN));
-            npuBipRequestUplineCanned(tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
+            npuAsyncRequestUplineTransfer(tp, tp->inBuf, (int)(tp->inBufPtr - tp->inBuf));
 #if DEBUG
             fprintf(npuAsyncLog, "Port %02x: send upline long normal data for %.7s, size %ld\n",
                     pcbp->claPort, tp->termName, tp->inBufPtr - tp->inBuf);
@@ -2053,6 +2119,54 @@ static void npuAsyncProcessUplineNormal(Tcb *tp)
 #endif
             npuTipInputReset(tp);
             }
+        }
+    }
+
+/*--------------------------------------------------------------------------
+**  Purpose:        Request upline transfer of a block.
+**
+**  Parameters:     Name        Description.
+**                  tp          TCB pointer
+**                  msg         pointer to message data
+**                  msgSize     number of bytes in the message
+**
+**  Returns:        Nothing.
+**
+**------------------------------------------------------------------------*/
+static void npuAsyncRequestUplineTransfer(Tcb *tp, u8 *msg, int msgSize)
+    {
+    NpuBuffer *bp;
+    Pcb       *pcbp;
+
+    pcbp = tp->pcbp;
+
+    if (tp->uplineBlockLimit > 0 || (tp->params.fvInFlowControl && tp->uplineBlockLimit > -10 && npuBipBufFree() > 100))
+        {
+        npuBipRequestUplineCanned(msg, msgSize);
+        tp->uplineBlockLimit -= 1;
+        if (tp->params.fvInFlowControl && tp->uplineBlockLimit == pcbp->controls.async.lowWater && pcbp->controls.async.xoff == FALSE)
+            {
+            // Prepend X-OFF to the output queue
+            bp = npuBipBufGet();
+            bp->data[0]  = ChrDC3;
+            bp->numBytes = 1;
+            npuBipQueuePrepend(bp, &tp->outputQ);
+            pcbp->controls.async.xoff = TRUE;
+#if DEBUG
+            fprintf(npuAsyncLog, "Port %02x: x-off queued to %.7s, UBL %d, low water %d\n", pcbp->claPort, tp->termName, tp->uplineBlockLimit, pcbp->controls.async.lowWater);
+#endif
+            }
+        }
+    else if (npuBipBufFree() > 100)
+        {
+        npuNetSend(tp, overflowMessage, sizeof(overflowMessage) - 1);
+#if DEBUG
+        fprintf(npuAsyncLog, "Port %02x: input overflow indication sent to %.7s\n", pcbp->claPort, tp->termName);
+#endif
+        }
+    else
+        {
+        logDtError(LogErrorLocation, "Insufficient free buffers (%d) to send input overflow indication to %.7s\n", npuBipBufFree(), tp->termName);
         }
     }
 

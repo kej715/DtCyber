@@ -190,6 +190,7 @@
 **  ---------------------------
 */
 static void npuTipNotifyAck(Tcb *tp, u8 bsn);
+static void npuTipNotifyParams(Tcb *tp);
 static void npuTipParseAnAvList(u8 *mp, int len, Tcb *tp);
 static void npuTipParseCcpCommands(u8 *mp, int len, Tcb *tp);
 static void npuTipSendAnAvList(u8 *mp, int len, Tcb *tp);
@@ -306,14 +307,29 @@ static u8 defaultANList[] =
 */
 static void (*notifyAck[])(Tcb *tp, u8 bsn) =
     {
-    npuTipNotifyAck,  // ConnTypeRaw
-    npuTipNotifyAck,  // ConnTypePterm
-    npuTipNotifyAck,  // ConnTypeRs232
-    npuTipNotifyAck,  // ConnTypeTelnet
-    npuHaspNotifyAck, // ConnTypeHasp
-    npuHaspNotifyAck, // ConnTypeRevHasp
-    npuNjeNotifyAck,  // ConnTypeNje
-    npuTipNotifyAck   // ConnTypeTrunk
+    npuAsyncNotifyAck, // ConnTypeRaw
+    npuAsyncNotifyAck, // ConnTypePterm
+    npuAsyncNotifyAck, // ConnTypeRs232
+    npuAsyncNotifyAck, // ConnTypeTelnet
+    npuHaspNotifyAck,  // ConnTypeHasp
+    npuHaspNotifyAck,  // ConnTypeRevHasp
+    npuNjeNotifyAck,   // ConnTypeNje
+    npuTipNotifyAck    // ConnTypeTrunk
+    };
+
+/*
+**  Table of functions that notify of TIP parameter updates, indexed by connection type
+*/
+static void (*notifyParams[])(Tcb *tp) =
+    {
+    npuAsyncNotifyParams, // ConnTypeRaw
+    npuAsyncNotifyParams, // ConnTypePterm
+    npuAsyncNotifyParams, // ConnTypeRs232
+    npuAsyncNotifyParams, // ConnTypeTelnet
+    npuTipNotifyParams,   // ConnTypeHasp
+    npuTipNotifyParams,   // ConnTypeRevHasp
+    npuTipNotifyParams,   // ConnTypeNje
+    npuTipNotifyParams    // ConnTypeTrunk
     };
 
 #if DEBUG
@@ -771,6 +787,8 @@ void npuTipSetupTerminalClass(Tcb *tp, u8 tc)
             break;
             }
         }
+
+    notifyParams[tp->pcbp->ncbp->connType](tp);
     }
 
 /*--------------------------------------------------------------------------
@@ -1073,7 +1091,9 @@ bool npuTipParseFnFv(u8 *mp, int len, Tcb *tp)
         len -= 2;
         }
 
-    return (TRUE);
+    notifyParams[tp->pcbp->ncbp->connType](tp);
+
+    return TRUE;
     }
 
 /*--------------------------------------------------------------------------
@@ -1243,7 +1263,7 @@ void npuTipNotifySent(Tcb *tp, u8 blockSeqNo)
  */
 
 /*--------------------------------------------------------------------------
-**  Purpose:        Handle upline block acknowledgement
+**  Purpose:        Handle notification of upline block acknowledgement
 **
 **  Parameters:     Name        Description.
 **                  tp          Pointer to TCB
@@ -1253,6 +1273,20 @@ void npuTipNotifySent(Tcb *tp, u8 blockSeqNo)
 **
 **------------------------------------------------------------------------*/
 static void npuTipNotifyAck(Tcb *tp, u8 bsn)
+    {
+    // Do nothing for now
+    }
+
+/*--------------------------------------------------------------------------
+**  Purpose:        Handle notification of TIP parameter update
+**
+**  Parameters:     Name        Description.
+**                  tp          Pointer to TCB
+**
+**  Returns:        Nothing.
+**
+**------------------------------------------------------------------------*/
+static void npuTipNotifyParams(Tcb *tp)
     {
     // Do nothing for now
     }
@@ -1455,6 +1489,8 @@ static void npuTipParseCcpCommands(u8 *mp, int len, Tcb *tp)
         *dp = '\0';
         npuTipParseCcpCommand((char *)key, (char *)value, tp);
         }
+
+    notifyParams[tp->pcbp->ncbp->connType](tp);
     }
 
 /*--------------------------------------------------------------------------
@@ -1694,6 +1730,8 @@ static void npuTipParseAnAvList(u8 *mp, int len, Tcb *tp)
             break;
             }
         }
+
+    notifyParams[tp->pcbp->ncbp->connType](tp);
     }
 
 /*--------------------------------------------------------------------------

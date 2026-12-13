@@ -443,6 +443,9 @@ typedef enum
 
 typedef struct acb
     {
+    u8           highWater;
+    u8           lowWater;
+    bool         xoff;
     TelnetState  state;
     TermRecoType recoType;
     u32          pendingWills;
@@ -802,7 +805,7 @@ typedef struct tcb
     **  Input state.
     */
     u8            uplineBsn;
-    u8            uplineBlockLimit;
+    int           uplineBlockLimit;
     u8            inBuf[MaxBuffer];
     u8            *inBufPtr;
     u8            *inBufStart;
@@ -1017,6 +1020,8 @@ void npuNetQueueOutput(Tcb *tp, u8 *data, int len);
 **  npu_async.c
 */
 void npuAsyncFlushUplineTransparent(Tcb *tp);
+void npuAsyncNotifyAck(Tcb *tcbp, u8 bsn);
+void npuAsyncNotifyParams(Tcb *tp);
 bool npuAsyncNotifyNetConnect(Pcb *pcbp, bool isPassive);
 void npuAsyncNotifyNetDisconnect(Pcb *pcbp);
 void npuAsyncNotifyTermConnect(Tcb *tp);

@@ -438,6 +438,7 @@ void niuShowStatus();
 */
 void npuInit(u8 eqNo, u8 unitNo, u8 channelNo, char *deviceName);
 int  npuBipBufCount(void);
+int npuBipBufFree(void);
 bool npuBipIsBusy(void);
 void npuNetShowStatus(void);
 

@@ -213,7 +213,7 @@ void npuBipReset(void)
     }
 
 /*--------------------------------------------------------------------------
-**  Purpose:        Return current buffer count.
+**  Purpose:        Return current count of buffers in use.
 **
 **  Parameters:     Name        Description.
 **
@@ -223,6 +223,19 @@ void npuBipReset(void)
 int npuBipBufCount(void)
     {
     return netDevice->bufCount;
+    }
+
+/*--------------------------------------------------------------------------
+**  Purpose:        Return current count of free buffers.
+**
+**  Parameters:     Name        Description.
+**
+**  Returns:        Current buffer count.
+**
+**------------------------------------------------------------------------*/
+int npuBipBufFree(void)
+    {
+    return NumBuffs - netDevice->bufCount;
     }
 
 /*--------------------------------------------------------------------------
@@ -265,6 +278,7 @@ NpuBuffer *npuBipBufGet(void)
         {
         npuLogMessage("(npu_bip) Out of buffers");
         fputs("(npu_bip) Fatal error: Out of buffers\n", stderr);
+        traceStack(stderr);
 #if DEBUG
             {
             /*
@@ -307,7 +321,7 @@ NpuBuffer *npuBipBufGet(void)
         exit(1);
         }
 
-    return (bp);
+    return bp;
     }
 
 /*--------------------------------------------------------------------------
