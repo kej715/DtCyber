@@ -299,14 +299,14 @@ entering the following URL:
 An RJE command line interface is available as well. The RJI CLI can be started using
 the following commands on Linux/MacOS:
 
->```
+```
 cd rje-station
 node rjecli examples/nos2.json
 ```
 
 On Windows:
 
->```
+```
 cd rje-station
 node rjecli examples\nos2.json
 ```
