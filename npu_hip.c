@@ -327,66 +327,6 @@ void npuInit(u8 eqNo, u8 unitNo, u8 channelNo, char *deviceName)
     }
 
 /*--------------------------------------------------------------------------
-**  Purpose:        Initiate trasnfer of downline block.
-**
-**  Parameters:     Name        Description.
-**                  bp          pointer to NPU buffer.
-**
-**  Returns:        TRUE if block can be accepted, FALSE otherwise.
-**
-**------------------------------------------------------------------------*/
-bool npuHipStartDownlineTransfer(NpuBuffer *bp)
-    {
-    if (netDevice->downlineData.isReady == FALSE || netDevice->downlineData.numBytes < 1 || bp == NULL)
-        {
-#if DEBUG
-        if (bp != NULL)
-            {
-            NpuParam *npu;
-
-            npu = (NpuParam *)netDevice->devDependent;
-            fprintf(netDevice->log, "\nDownline block rejected, CN=%02X, BT=%02X, PDU size=%d, NPU state %d, downline ready %s\n", netDevice->downlineData.data[BlkOffCN],
-                netDevice->downlineData.data[BlkOffBTBSN] & BlkMaskBT, netDevice->downlineData.numBytes, npu->state, netDevice->downlineData.isReady ? "TRUE" : "FALSE");
-            traceStack(netDevice->log);
-            }
-#endif
-        return FALSE;
-        }
-
-    return TRUE;
-    }
-
-/*--------------------------------------------------------------------------
-**  Purpose:        Initiate transfer of upline block.
-**
-**  Parameters:     Name        Description.
-**                  bp          pointer to NPU buffer.
-**
-**  Returns:        TRUE if block can be accepted, FALSE otherwise.
-**
-**------------------------------------------------------------------------*/
-bool npuHipStartUplineTransfer(NpuBuffer *bp)
-    {
-    if (netDevice->uplineData.isReady || bp == NULL)
-        {
-#if DEBUG
-        if (bp != NULL)
-            {
-            NpuParam *npu;
-
-            npu = (NpuParam *)netDevice->devDependent;
-            fprintf(netDevice->log, "\nUpline block rejected, CN=%02X, BT=%02X, PDU size=%d, NPU state %d, upline ready %s\n", bp->data[BlkOffCN],
-                bp->data[BlkOffBTBSN] & BlkMaskBT, bp->numBytes, npu->state, netDevice->uplineData.isReady ? "TRUE" : "FALSE");
-            traceStack(netDevice->log);
-            }
-#endif
-        return FALSE;
-        }
-
-    return TRUE;
-    }
-
-/*--------------------------------------------------------------------------
 **  Purpose:        Write to the error log
 **
 **  Parameters:     Name        Description.
@@ -561,7 +501,6 @@ static void *npuThread(void *param)
             byte           = bp->data[BlkOffBTBSN];
             blockType      = byte & BlkMaskBT;
             prio           = (byte >> BlkShiftPRIO) & BlkMaskPRIO;
-            bp->blockSeqNo = (byte >> BlkShiftBSN) & BlkMaskBSN;
             if ((blockType == BtHTCMD) && (bp->data[BlkOffCN] == 0))
                 {
                 if (bp->data[BlkOffPfc] == 0x01) // Link regulation
@@ -717,7 +656,7 @@ static FcStatus npuHipFunc(PpWord funcCode)
                     if (clockDelta > 1000000)
                         {
                         logDtError(LogErrorLocation, "%s: -WARNING- maximum NPU idle threshold exceeded: %lu\n", netDevice->name, clockDelta);
-                        fprintf(netDevice->log, "WARNING: maximum NPU idle threshold exceeded: %lu\n", clockDelta);
+                        fprintf(netDevice->log, "WARNING: maximum NPU idle threshold exceeded: %llu\n", clockDelta);
                         }
 #endif
                     }
@@ -816,6 +755,9 @@ static void npuHipIo(void)
     ChIoBuffer  *bp;
     NetDevParam *netDevice;
     NpuParam    *npu;
+#if DEBUG
+    static thread_local PpWord lastCouplerStatus = 0;
+#endif
 
     netDevice = (NetDevParam *)activeDevice->controllerContext;
     npu       = (NpuParam *)netDevice->devDependent;
@@ -838,7 +780,7 @@ static void npuHipIo(void)
         activeChannel->full    = TRUE;
         npu->regCouplerStatus |= StCplrNpuStatusRead;
 #if DEBUG
-        if (npu->regCouplerStatus != 0)
+        if (npu->regCouplerStatus != 0 && (activeChannel->data != 0x200 || lastCouplerStatus != 0x200))
             {
             fprintf(netDevice->log, "\nPP:%02o CH:%02o f:%04o T:%-25s  >    %03X",
                     activePpu->id,
@@ -846,6 +788,7 @@ static void npuHipIo(void)
                     FcNpuInCouplerStatus,
                     npuHipFunc2String(FcNpuInCouplerStatus),
                     activeChannel->data);
+            lastCouplerStatus = activeChannel->data;
             }
 #endif
         break;
@@ -1021,16 +964,20 @@ static void npuHipDisconnect(void)
 static void npuHipIndicateUplineBlock(NpuParam *npu, u8 *block, u16 numBytes)
     {
     int      bits;
+    u8       blockType;
+    u8       dbc;
     int      prus;
     PpWord   status;
     int      words;
 
+    blockType = block[BlkOffBTBSN] & BlkMaskBT;
+    dbc       = block[BlkOffDbc];
     if ((numBytes > BlkOffDbc)
-        && ((block[BlkOffBTBSN] & BlkMaskBT) == BtHTMSG)
-        && ((block[BlkOffDbc] & DbcPRU) == DbcPRU))
+        && (blockType == BtHTMSG || blockType == BtHTBLK)
+        && ((dbc & DbcPRU) == DbcPRU))
         {
-        bits  = (numBytes - (BlkOffDbc + 1)) * (((block[BlkOffDbc] & Dbc8Bit) != 0) ? 8 : 6);
-        words = (bits / 60);
+        bits  = (numBytes - (BlkOffDbc + 1)) * (((dbc & Dbc8Bit) != 0) ? 8 : 6);
+        words = bits / 60;
         if (bits % 60)
             {
             words++;

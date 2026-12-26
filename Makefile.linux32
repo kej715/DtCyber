@@ -46,6 +46,11 @@ HDRS    =   const.h                 \
 
 OBJS    =   bdp180.o                \
             cdcnet.o                \
+            cci_async.o             \
+            cci_hasp.o              \
+            cci_hip.o               \
+            cci_svm.o               \
+            cci_tip.o               \
             channel.o               \
             charset.o               \
             console.o               \
@@ -93,10 +98,6 @@ OBJS    =   bdp180.o                \
             npu_nje.o               \
             npu_svm.o               \
             npu_tip.o               \
-            cci_hip.o               \
-            cci_svm.o               \
-            cci_tip.o               \
-            cci_async.o             \
             operator.o              \
             pci_channel_linux.o     \
             pci_console_linux.o     \

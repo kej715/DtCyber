@@ -1,6 +1,7 @@
 /*--------------------------------------------------------------------------
 **
-**  Copyright (c) 2003-2023, Tom Hunter, Paul Koning, Joachim Siebold
+**  Copyright (c) 2003-2026, Tom Hunter, Paul Koning, Joachim Siebold,
+**                           Kevin Jordan
 **
 **  Name: cci_hip.c
 **
@@ -320,62 +321,6 @@ void cciInit(u8 eqNo, u8 unitNo, u8 channelNo, char *deviceName)
     **  Create NPU emulation thread
     */
     cciHipCreateThread(netDevice);
-    }
-
-/*--------------------------------------------------------------------------
-**  Purpose:        Initiate trasnfer of downline block.
-**
-**  Parameters:     Name        Description.
-**                  bp          pointer to NPU buffer.
-**
-**  Returns:        TRUE if block can be accepted, FALSE otherwise.
-**
-**------------------------------------------------------------------------*/
-bool cciHipStartDownlineTransfer(NpuBuffer *bp)
-    {
-    if (netDevice->downlineData.isReady == FALSE || netDevice->downlineData.numBytes < 1 || bp == NULL)
-        {
-#if DEBUG
-        if (bp != NULL)
-            {
-            CciParam *cci = (CciParam *)netDevice->devDependent;
-            fprintf(netDevice->log, "\n  Downline block rejected, CN=%02X, BT=%02X, PDU size=%d, HCP state %d, downline ready %s\n", netDevice->downlineData.data[BlkOffCN],
-                netDevice->downlineData.data[BlkOffBTBSN] & BlkMaskBT, netDevice->downlineData.numBytes, cci->hipState, netDevice->downlineData.isReady ? "TRUE" : "FALSE");
-            traceStack(netDevice->log);
-            }
-#endif
-        return FALSE;
-        }
-
-    return TRUE;
-    }
-
-/*--------------------------------------------------------------------------
-**  Purpose:        Initiate transfer of upline block.
-**
-**  Parameters:     Name        Description.
-**                  bp          pointer to NPU buffer.
-**
-**  Returns:        TRUE if block can be accepted, FALSE otherwise.
-**
-**------------------------------------------------------------------------*/
-bool cciHipStartUplineTransfer(NpuBuffer *bp)
-    {
-    if (netDevice->uplineData.isReady || bp == NULL)
-        {
-#if DEBUG
-        if (bp != NULL)
-            {
-            CciParam *cci = (CciParam *)netDevice->devDependent;
-            fprintf(netDevice->log, "\n  Upline block rejected, CN=%02X, BT=%02X, PDU size=%d, HCP state %d, upline ready %s\n", bp->data[BlkOffCN],
-                bp->data[BlkOffBTBSN] & BlkMaskBT, bp->numBytes, cci->hipState, netDevice->uplineData.isReady ? "TRUE" : "FALSE");
-            traceStack(netDevice->log);
-            }
-#endif
-        return FALSE;
-        }
-
-    return TRUE;
     }
 
 /*--------------------------------------------------------------------------
@@ -767,7 +712,6 @@ static FcStatus cciHipFunc(PpWord funcCode)
         case Fp0D0:      // fingerprint of the micro image
 #if DEBUG
             fputs("\n  Start micro program", netDevice->log);
-            logDtError(LogErrorLocation, "HCP%d start micro program\n", cci->id);
 #endif
             cci->hipState = StHipIdle;
             oldHcpState   = cci->hcpState;
@@ -782,7 +726,6 @@ static FcStatus cciHipFunc(PpWord funcCode)
         case Fp0DZ:     // fingerprint of the dump program
 #if DEBUG
             fputs("\n  Start dump program", netDevice->log);
-            logDtError(LogErrorLocation, "HCP%d start dump program\n", cci->id);
 #endif
             cci->hipState      = StHipIdle;
             cci->memory[0x1FF] = 1024;
@@ -803,7 +746,6 @@ static FcStatus cciHipFunc(PpWord funcCode)
             case StHcpNotInitialized:
 #if DEBUG
                 fputs("\n  Start macro program", netDevice->log);
-                logDtError(LogErrorLocation, "HCP%d start macro program\n", cci->id);
 #endif
                 cci->hipState   = StHipIdle;
                 cci->hcpState   = StHcpRunning;
@@ -822,7 +764,6 @@ static FcStatus cciHipFunc(PpWord funcCode)
                     */
 #if DEBUG
                     fputs("\n  Restart macro program", netDevice->log);
-                    logDtError(LogErrorLocation, "HCP%d restart macro program\n", cci->id);
 #endif
                     cci->hipState   = StHipIdle;
                     cci->hcpState   = StHcpRunning;
@@ -886,6 +827,9 @@ static void cciHipIo(void)
     ChIoBuffer  *bp;
     CciParam    *cci;
     NetDevParam *netDevice;
+#if DEBUG
+    static thread_local PpWord lastCouplerStatus = 0;
+#endif
 
     netDevice = (NetDevParam *)activeDevice->controllerContext;
     cci       = (CciParam *)netDevice->devDependent;
@@ -908,7 +852,7 @@ static void cciHipIo(void)
         activeChannel->full    = TRUE;
         cci->regCouplerStatus |= StCplrNpuStatusRead;
 #if DEBUG
-        if (cci->regCouplerStatus != 0)
+        if (cci->regCouplerStatus != 0 && (activeChannel->data != 0x200 || lastCouplerStatus != 0x200))
             {
             fprintf(netDevice->log, "\nPP:%02o CH:%02o f:%04o T:%-25s  >    %03X",
                     activePpu->id,
@@ -916,6 +860,7 @@ static void cciHipIo(void)
                     FcNpuInCouplerStatus,
                     cciHipFunc2String(FcNpuInCouplerStatus),
                     activeChannel->data);
+            lastCouplerStatus = activeChannel->data;
             }
 #endif
         break;
@@ -931,7 +876,7 @@ static void cciHipIo(void)
     case FcNpuInMemAddr0:
         activeChannel->data = cci->memoryAddress >> 8;
         activeChannel->full = TRUE;
-#if (DEBUG > 1)
+#if (DEBUG > 2)
         fprintf(netDevice->log, " %02X", (u8)activeChannel->data);
 #endif
         break;
@@ -940,7 +885,7 @@ static void cciHipIo(void)
         activeChannel->data    = cci->memoryAddress & 0xFF;
         activeChannel->full    = TRUE;
         cci->regCouplerStatus |= StCplrAddrLoaded;
-#if (DEBUG > 1)
+#if (DEBUG > 2)
         fprintf(netDevice->log, " %02X", (u8)activeChannel->data);
 #endif
         break;
@@ -1046,7 +991,7 @@ static void cciHipIo(void)
             cci->halfWordTransferred = FALSE;
             activeChannel->data      = (PpWord)cci->memory[cci->memoryAddress] & 0xFF;
             cci->regCouplerStatus   |= StCplrTransferCompleted;
-#if (DEBUG > 1)
+#if (DEBUG > 2)
             fprintf(netDevice->log, "\n  mem[%04X] : %04X", cci->memoryAddress, cci->memory[cci->memoryAddress]);
 #endif
             cci->memoryAddress++;
@@ -1065,7 +1010,7 @@ static void cciHipIo(void)
             {
             cci->tempMemAddr0   = (u8)(activeChannel->data & 0xFF);
             activeChannel->full = FALSE;
-#if (DEBUG > 1)
+#if (DEBUG > 2)
             fprintf(netDevice->log, " %02X", activeChannel->data & 0xFF);
 #endif
             }
@@ -1076,7 +1021,7 @@ static void cciHipIo(void)
             {
             cci->memoryAddress  = (u16)((cci->tempMemAddr0 << 8) | (activeChannel->data & 0xFF));
             activeChannel->full = FALSE;
-#if (DEBUG > 1)
+#if (DEBUG > 2)
             fprintf(netDevice->log, " %02X", activeChannel->data & 0xFF);
 #endif
             }
@@ -1091,7 +1036,7 @@ static void cciHipIo(void)
                 cci->memory[cci->memoryAddress] = (u16)((cci->tempWord << 8) | (activeChannel->data & 0xFF));
                 cci->halfWordTransferred        = FALSE;
                 cci->regCouplerStatus          |= StCplrTransferCompleted;
-#if (DEBUG > 1)
+#if (DEBUG > 2)
                 fprintf(netDevice->log, "\n  mem[%04X] : %04X", cci->memoryAddress, cci->memory[cci->memoryAddress]);
 #endif
                 cci->memoryAddress++;
@@ -1153,33 +1098,9 @@ static void cciHipDisconnect(void)
 **------------------------------------------------------------------------*/
 static void cciHipIndicateUplineBlock(CciParam *cci, u8 *block, u16 numBytes)
     {
-    int      bits;
-    int      prus;
     PpWord   status;
-    int      words;
 
-    if ((numBytes > BlkOffDbc)
-        && ((block[BlkOffBTBSN] & BlkMaskBT) == BtHTMSG)
-        && ((block[BlkOffDbc] & DbcPRU) == DbcPRU))
-        {
-        bits  = (numBytes - (BlkOffDbc + 1)) * (((block[BlkOffDbc] & Dbc8Bit) != 0) ? 8 : 6);
-        words = (bits / 60);
-        if (bits % 60)
-            {
-            words++;
-            }
-        prus = words / 64;
-        if (words % 64)
-            {
-            prus++;
-            }
-        if (prus < 1)
-            {
-            prus = 1;
-            }
-        status = (PpWord)(StNpuInputAvailPru | (prus << 10));
-        }
-    else if (numBytes <= 256)
+    if (numBytes <= 256)
         {
         status = StNpuInputAvailLe256;
         }

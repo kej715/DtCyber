@@ -243,52 +243,13 @@ static u8 requestInitBt[] =
     (0 << BlkShiftBSN) | BtHTRINIT, // BT/BSN/PRIO
     };
 
-/* DELETE
-static u8 blockAck[] =
-    {
-    0,                  // DN
-    0,                  // SN
-    0,                  // CN
-    BtHTBACK,           // BT/BSN/PRIO
-    };
-
-static u8 intrRsp[] =
-    {
-    0,                  // DN
-    0,                  // SN
-    0,                  // CN
-    BtHTICMR            // BT/BSN/PRIO
-    };
-
-static u8 rccRsp[1024] =
-    {
-    0,                  // DN
-    0,                  // SN
-    0,                  // CN
-    BtHTCMD,            // BT/BSN/PRIO
-    PfcCTRL,
-    SfcCCD
-    };
-
-static u8 rccRspA[] =
-    {
-    0,                  // DN
-    0,                  // SN
-    0,                  // CN
-    BtHTCMD,            // BT/BSN/PRIO
-    PfcCTRL,
-    SfcRCC | SfcErr,
-    0
-    };
-*/
-
-static TipParams defaultTc2;
-static TipParams defaultTc3;
-static TipParams defaultTc7;
-static TipParams defaultTc9;
-static TipParams defaultTc14;
-static TipParams defaultTc28;
-static TipParams defaultTc29;
+TipParams defaultTc2;
+TipParams defaultTc3;
+TipParams defaultTc7;
+TipParams defaultTc9;
+TipParams defaultTc14;
+TipParams defaultTc28;
+TipParams defaultTc29;
 
 /*
 **  Default list of CDCNet terminal attributes to send when none are explicitly requested
@@ -357,16 +318,7 @@ void npuTipInit(void)
     int i;
     Tcb *tp;
 
-    /*
-    **  Initialize default terminal class parameters.
-    */
-    npuTipSetupDefaultTc2();
-    npuTipSetupDefaultTc3();
-    npuTipSetupDefaultTc7();
-    npuTipSetupDefaultTc9();
-    npuTipSetupDefaultTc14();
-    npuTipSetupDefaultTc28();
-    npuTipSetupDefaultTc29();
+    npuTipSetupDefaultTcParams();
 
     /*
     **  Initialise TCBs.
@@ -393,6 +345,25 @@ void npuTipInit(void)
             }
         }
 #endif
+    }
+
+/*--------------------------------------------------------------------------
+**  Purpose:        Initialize default terminal class parameters.
+**
+**  Parameters:     Name        Description.
+**
+**  Returns:        Nothing.
+**
+**------------------------------------------------------------------------*/
+void npuTipSetupDefaultTcParams(void)
+    {
+    npuTipSetupDefaultTc2();
+    npuTipSetupDefaultTc3();
+    npuTipSetupDefaultTc7();
+    npuTipSetupDefaultTc9();
+    npuTipSetupDefaultTc14();
+    npuTipSetupDefaultTc28();
+    npuTipSetupDefaultTc29();
     }
 
 /*--------------------------------------------------------------------------
@@ -1226,7 +1197,7 @@ void npuTipDiscardOutputQ(Tcb *tp)
 
     while ((bp = npuBipQueueExtract(&tp->outputQ)) != NULL)
         {
-        if (bp->blockSeqNo != 0)
+        if (bp->doAckBsn)
             {
             buf[BlkOffBTBSN] = BtHTBACK | bp->blockSeqNo;
             npuBipRequestUplineStatic(buf, sizeof(buf), BlkOffCN, tp->cn);

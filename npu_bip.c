@@ -74,7 +74,6 @@
 **  ---------------------------
 */
 static bool npuBipCopyDownlineBlock(NpuBuffer *bp);
-static bool npuBipCopyUplineBlock(NpuBuffer *bp);
 
 /*
 **  ----------------
@@ -92,20 +91,6 @@ static bool npuBipCopyUplineBlock(NpuBuffer *bp);
 **  Function tables to interface to either CCP, CCI, or MDI functions,
 **  indexed by NetDevType
 */
-static bool (*hipStartDownlineTransfer[])(NpuBuffer *np) =
-    {
-    npuHipStartDownlineTransfer,
-    cciHipStartDownlineTransfer,
-    mdiHipStartDownlineTransfer
-    };
-
-static bool (*hipStartUplineTransfer[])(NpuBuffer *np) =
-    {
-    npuHipStartUplineTransfer,
-    cciHipStartUplineTransfer,
-    mdiHipStartUplineTransfer
-    };
-
 static void (*svmProcessBuffer[])(NpuBuffer *np) =
     {
     npuSvmProcessBuffer,
@@ -270,6 +255,7 @@ NpuBuffer *npuBipBufGet(void)
         bp->offset     = 0;
         bp->numBytes   = 0;
         bp->blockSeqNo = 0;
+        bp->doAckBsn   = FALSE;
 #if DEBUG
         memset(bp->data, 0, MaxBuffer);
 #endif
@@ -531,12 +517,18 @@ void npuBipNotifyData(int priority)
 **------------------------------------------------------------------------*/
 void npuBipTryUplineBlock(void)
     {
+    NpuBuffer *bp;
+
     /*
-    **  Check if any more upline buffer is pending and send if necessary.
+    **  Check if an upline buffer is pending and send if so.
     */
     if (netDevice->uplineBuffer != NULL && netDevice->uplineData.isReady == FALSE)
         {
-        npuBipCopyUplineBlock(netDevice->uplineBuffer);
+        bp = netDevice->uplineBuffer;
+        memcpy(netDevice->uplineData.data, bp->data, bp->numBytes);
+        netDevice->uplineData.offset     = 0;
+        netDevice->uplineData.numBytes   = bp->numBytes;
+        netDevice->uplineData.isReady    = TRUE;
         }
     }
 
@@ -734,48 +726,22 @@ void npuBipNotifyUplineSent(void)
 **  Parameters:     Name        Description.
 **                  bp          pointer to NPU buffer.
 **
-**  Returns:        TRUE if buffer can be copied, FALSE otherwise.
+**  Returns:        TRUE if buffer copied, FALSE otherwise.
 **
 **------------------------------------------------------------------------*/
 static bool npuBipCopyDownlineBlock(NpuBuffer *bp)
     {
-    if (hipStartDownlineTransfer[netDevice->type](bp) == FALSE)
+    if (netDevice->downlineData.isReady == FALSE || netDevice->downlineData.numBytes < 1 || bp == NULL)
         {
         return FALSE;
         }
 
     bp->offset     = 0;
     bp->numBytes   = netDevice->downlineData.numBytes;
-    bp->blockSeqNo = netDevice->downlineData.blockSeqNo;
     memcpy(bp->data, netDevice->downlineData.data, netDevice->downlineData.numBytes);
     netDevice->downlineData.offset   = 0;
     netDevice->downlineData.numBytes = 0;
     netDevice->downlineData.isReady  = FALSE;
-
-    return TRUE;
-    }
-
-/*--------------------------------------------------------------------------
-**  Purpose:        Copy NPU buffer to channel buffer
-**
-**  Parameters:     Name        Description.
-**                  bp          pointer to NPU buffer.
-**
-**  Returns:        TRUE if buffer can be copied, FALSE otherwise.
-**
-**------------------------------------------------------------------------*/
-static bool npuBipCopyUplineBlock(NpuBuffer *bp)
-    {
-    if (hipStartUplineTransfer[netDevice->type](bp) == FALSE)
-        {
-        return FALSE;
-        }
-
-    memcpy(netDevice->uplineData.data, bp->data, bp->numBytes);
-    netDevice->uplineData.offset     = 0;
-    netDevice->uplineData.numBytes   = bp->numBytes;
-    netDevice->uplineData.blockSeqNo = bp->blockSeqNo;
-    netDevice->uplineData.isReady    = TRUE;
 
     return TRUE;
     }

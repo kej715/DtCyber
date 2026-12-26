@@ -3,7 +3,7 @@
 
 /*--------------------------------------------------------------------------
 **
-**  Copyright (c) 2024 Joachim Siebold
+**  Copyright (c) 2024-2026, Joachim Siebold, Kevin Jordan
 **
 **  Name: cci.h
 **
@@ -34,7 +34,10 @@
 **  CCI Constants
 **  -------------
 */
+#define BlkOffTime              5
+#define BlkOffDate              6
 #define BlkOffP                 6
+#define BlkOffLvl               7
 #define BlkOffSP                7
 #define BlkOffLt                8
 #define BlkOffTt                9
@@ -58,17 +61,53 @@
 */
 typedef enum
     {
-    cciTIP=1,
-    cciMODE4,
-    cciHASP,
-    cciBSC
+    cciTipTTY=1,
+    cciTipMODE4,
+    cciTipHASP,
+    cciTipBSC
     } CciTipType;
+
+/*
+** CCI device types
+*/
+typedef enum
+    {
+    cciDtCONSOLE = 0,
+    cciDtCR,
+    cciDtLP,
+    cciDtCP,
+    cciDtPR
+    } CciDeviceType;
+
+/*
+** CCI terminal classes
+*/
+typedef enum
+    {
+    cciTcTTY = 1,
+    cciTc2780 = 7,
+    cciTc3780 = 8,
+    cciTcHASP = 9,
+    cciTcMODE4 = 10
+    } CciTermClass;
 
 /*
 **  -------------------------------
 **  CCI Function Prototypes
 **  -------------------------------
 */
+
+/*
+** cci_async.c
+*/
+void cciAsyncProcessDownlineData(Tcb *tp, NpuBuffer *bp, bool last);
+void cciAsyncProcessUplineNormal(Tcb *tp);
+
+/*
+**  cci_hasp.c
+*/
+void cciHaspMapDownlineData(Tcb *tp, NpuBuffer *bp);
+void cciHaspSendUplineData(Tcb *tp, u8 *data, int len, u8 blockType, u8 dbc, u8 level);
 
 /*
 **  cci_hip.c
@@ -100,11 +139,5 @@ void cciTipConfigureTerminal(Tcb *tp);
 Tcb *cciTipFindTcbForCN(u8 cn);
 void cciTipSendBlock(Tcb *tp, int len);
 void cciTipSendMsg(Tcb *tp, int len);
-
-/*
-** cci_async.c
-*/
-void cciAsyncProcessDownlineData(Tcb *tp, NpuBuffer *bp, bool last);
-void cciAsyncProcessUplineNormal(Tcb *tp);
 
 #endif /* CCI_H */

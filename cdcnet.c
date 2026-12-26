@@ -595,6 +595,7 @@ void cdcnetProcessDownlineData(NpuBuffer *bp)
         if (gp != NULL)
             {
             bp->blockSeqNo = (bp->data[BlkOffBTBSN] >> BlkShiftBSN) & BlkMaskBSN;
+            bp->doAckBsn   = TRUE;
             npuBipQueueAppend(bp, &gp->downlineQueue);
             }
         else
@@ -718,6 +719,7 @@ void cdcnetProcessDownlineData(NpuBuffer *bp)
         if (gp != NULL)
             {
             bp->blockSeqNo = (bp->data[BlkOffBTBSN] >> BlkShiftBSN) & BlkMaskBSN;
+            bp->doAckBsn   = TRUE;
             npuBipQueueAppend(bp, &gp->downlineQueue);
             }
         else
@@ -949,6 +951,7 @@ void cdcnetCheckStatus(void)
                             }
                         cdcnetSendBack(gp, bp2, bp->blockSeqNo);
                         bp->blockSeqNo = 0;
+                        bp->doAckBsn   = FALSE;
                         }
                     for (gcp = tcpGwCommands; gcp->command; gcp++)
                         {
@@ -1241,7 +1244,7 @@ void cdcnetCheckStatus(void)
                         bp->offset += (u16)n;
                         if (bp->offset >= bp->numBytes)
                             {
-                            if (bp->blockSeqNo)
+                            if (bp->doAckBsn)
                                 {
                                 cdcnetSendBack(gp, bp, bp->blockSeqNo);
                                 }

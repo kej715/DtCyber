@@ -747,7 +747,7 @@ void npuAsyncTryOutput(Pcb *pcbp)
             **  The socket took all our data - let TIP know what block sequence
             **  number we processed, free the buffer and then continue.
             */
-            if (bp->blockSeqNo != 0)
+            if (bp->doAckBsn)
                 {
                 tipNotifySent[netDevice->type](tp, bp->blockSeqNo);
                 }

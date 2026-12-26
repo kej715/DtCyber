@@ -372,6 +372,7 @@ typedef struct npuBuffer
     u16              offset;
     u16              numBytes;
     u8               blockSeqNo;
+    bool             doAckBsn;
     u8               data[MaxBuffer];
     } NpuBuffer;
 
@@ -831,7 +832,6 @@ typedef struct chIoBuffer
     bool       isReady;
     u16        offset;
     u16        numBytes;
-    u8         blockSeqNo;
     u8         data[MaxChIoBuffer];
     } ChIoBuffer;
 
@@ -920,12 +920,6 @@ typedef struct netDevParam
 */
 
 /*
-**  cci_hip.c
-*/
-bool cciHipStartDownlineTransfer(NpuBuffer *bp);
-bool cciHipStartUplineTransfer(NpuBuffer *bp);
-
-/*
 **  cdcnet.c
 */
 void cdcnetCheckStatus();
@@ -933,16 +927,8 @@ void cdcnetProcessDownlineData(NpuBuffer *bp);
 void cdcnetReset();
 
 /*
-**  mdi.c
-*/
-bool mdiHipStartDownlineTransfer(NpuBuffer *bp);
-bool mdiHipStartUplineTransfer(NpuBuffer *bp);
-
-/*
 **  npu_hip.c
 */
-bool npuHipStartDownlineTransfer(NpuBuffer *bp);
-bool npuHipStartUplineTransfer(NpuBuffer *bp);
 void npuLogMessage(char *format, ...);
 
 /*
@@ -995,6 +981,7 @@ void npuTipNotifySent(Tcb *tp, u8 blockSeqNo);
 bool npuTipParseFnFv(u8 *mp, int len, Tcb *tp);
 void npuTipProcessBuffer(NpuBuffer *bp, int priority);
 void npuTipReset(void);
+void npuTipSetupDefaultTcParams(void);
 void npuTipSetupTerminalClass(Tcb *tp, u8 tc);
 void npuTipSendUserBreak(Tcb *tp, u8 bt);
 
@@ -1090,6 +1077,19 @@ extern u8                       netDevCount;
 extern thread_local NetDevParam *netDevice;
 extern NetDevParam              netDevices[];
 extern char                     npuConnections[];
+
+/*
+**  ----------------------------------------
+**  Global default terminal class parameters
+**  ----------------------------------------
+*/
+extern TipParams defaultTc2;
+extern TipParams defaultTc3;
+extern TipParams defaultTc7;
+extern TipParams defaultTc9;
+extern TipParams defaultTc14;
+extern TipParams defaultTc28;
+extern TipParams defaultTc29;
 
 #endif /* NPU_H */
 /*---------------------------  End Of File  ------------------------------*/

@@ -1,6 +1,6 @@
 /*-------------------------------------------------------------------------
 **
-**  Copyright (c) 2003-2023, Tom Hunter, Joachim Siebold
+**  Copyright (c) 2003-2026, Tom Hunter, Joachim Siebold, Kevin Jordan
 **
 **  Name: cci_svm.c
 **
@@ -67,8 +67,10 @@
 **  Private Function Prototypes
 **  ---------------------------
 */
-static void cciTipSetupDefaultTc0(void);
-static void cciTipSendAck(Tcb *tp);
+#if DEBUG
+static char *cciTipDevTypeToStr(u8 devType);
+static char *cciTipTipTypeToStr(u8 devType);
+#endif
 
 /*
 **  ----------------
@@ -81,8 +83,6 @@ static void cciTipSendAck(Tcb *tp);
 **  Private Variables
 **  -----------------
 */
-
-static TipParams defaultTc0;
 
 #if DEBUG
 static thread_local FILE *cciLog;
@@ -119,9 +119,9 @@ void cciTipInit(void)
 #endif
 
     /*
-    ** Terminal definition
+    ** Initialize terminal class parameters
     */
-    cciTipSetupDefaultTc0();
+    npuTipSetupDefaultTcParams();
 
     /*
     **  Initialise TCBs.
@@ -178,6 +178,7 @@ void cciTipProcessBuffer(NpuBuffer *bp, int priority)
     Tcb  *tp;
     u8   cn;
     bool last;
+    Scb  *scbp;
 
     block = bp->data;
 
@@ -189,7 +190,7 @@ void cciTipProcessBuffer(NpuBuffer *bp, int priority)
     if (tp == NULL)
         {
 #if DEBUG
-        fprintf(cciLog, "Unexpected connection number %u in message, PFC/SFC %02x/%02x\n", cn,
+        fprintf(cciLog, "Unexpected connection number %02x in message, PFC/SFC %02x/%02x\n", cn,
                 block[BlkOffPfc], block[BlkOffSfc]);
 #endif
 
@@ -204,26 +205,51 @@ void cciTipProcessBuffer(NpuBuffer *bp, int priority)
     case BtHTCMD:
         switch (block[BlkOffPfc])
             {
+        /*
+        ** Start input
+        */
+        case 1:
+            switch (block[BlkOffSfc])
+                {
+            case 0: // initiate non-transparent input
+                scbp = tp->scbp;
+                if (scbp != NULL)
+                    {
+                    scbp->isDiscardingRecords = FALSE;
+                    scbp->isStarted           = TRUE;
+                    }
+                break;
+
+            case 1: // initiate transparent input
+            case 2: // resume input
+            default:
+                logDtError(LogErrorLocation, "Unrecognized command received on connection %02x, %02x/%02x\n",
+                    cn, block[BlkOffPfc], block[BlkOffSfc]);
+                break;
+                }
+            break;
+
+        /*
+        ** Resume output
+        */
         case 7:
-            /*
-            **  Resume output marker after user break 1 or 2.
-            */
             tp->breakPending = FALSE;
             break;
 
-
         default:
+            logDtError(LogErrorLocation, "Unrecognized command received on connection %02x, %02x/%02x\n",
+                cn, block[BlkOffPfc], block[BlkOffSfc]);
 #if DEBUG
+            {
+            int i;
+            fprintf(cciLog, "Unrecognized command received on connection %02x, %02x/%02x\n   ",
+                    cn, block[BlkOffPfc], block[BlkOffSfc]);
+            for (i = 0; i < bp->numBytes; i++)
                 {
-                int i;
-                fprintf(cciLog, "Unrecognized command received on connection %u, %02x/%02x\n   ",
-                        cn, block[BlkOffPfc], block[BlkOffSfc]);
-                for (i = 0; i < bp->numBytes; i++)
-                    {
-                    logDtError(LogErrorLocation, " %02x", bp->data[i]);
-                    }
-                fputs("\n", stderr);
+                fprintf(cciLog, " %02x", bp->data[i]);
                 }
+            fputs("\n", cciLog);
+            }
 #endif
             break;
             }
@@ -231,7 +257,7 @@ void cciTipProcessBuffer(NpuBuffer *bp, int priority)
         /*
         **  Acknowledge any command (although most are ignored).
         */
-        cciTipSendAck(tp);
+        npuNetQueueAck(tp, (u8)(block[BlkOffBTBSN] & (BlkMaskBSN << BlkShiftBSN)));
         break;
 
     case BtHTBLK:
@@ -245,12 +271,15 @@ void cciTipProcessBuffer(NpuBuffer *bp, int priority)
                 cciAsyncProcessDownlineData(tp, bp, last);
                 break;
 
+            case TtHASP:
+                cciHaspMapDownlineData(tp, bp);
+                npuHaspProcessDownlineData(tp, bp, last);
+                break;
 
             default:
-                logDtError(LogErrorLocation, "(npu_tip) Downline data for unrecognized TIP type %u on connection %u\n",
+                logDtError(LogErrorLocation, "Downline data for unrecognized TIP type %02x on connection %02x\n",
                            tp->tipType, tp->cn);
                 }
-            cciTipSendAck(tp);
             break;
             }
         else
@@ -259,24 +288,29 @@ void cciTipProcessBuffer(NpuBuffer *bp, int priority)
             **  Handle possible race condition while disconnecting. Acknowledge any
             **  packets arriving during this time, but discard the contents.
             */
-            cciTipSendAck(tp);
+            npuNetQueueAck(tp, (u8)(block[BlkOffBTBSN] & (BlkMaskBSN << BlkShiftBSN)));
             }
         break;
 
     case BtHTBACK:
+        tp->uplineBlockLimit += 1;
+#if DEBUG
+        fprintf(cciLog, "Port %02x: ack for upline block from %.7s, ubl %d\n",
+            tp->pcbp->claPort, tp->termName, tp->uplineBlockLimit);
+#endif
         break;
 
     default:
 #if DEBUG
+        {
+        int i;
+        fprintf(cciLog, "Port %02x: unrecognized block type: %02X\n   ", tp->pcbp->claPort, block[BlkOffBTBSN] & BlkMaskBT);
+        for (i = 0; i < bp->numBytes; i++)
             {
-            int i;
-            fprintf(cciLog, "Unrecognized block type: %02X\n   ", block[BlkOffBTBSN] & BlkMaskBT);
-            for (i = 0; i < bp->numBytes; i++)
-                {
-                fprintf(cciLog, " %02x", block[i]);
-                }
-            fputs("\n", cciLog);
+            fprintf(cciLog, " %02x", block[i]);
             }
+        fputs("\n", cciLog);
+        }
 #endif
         break;
         }
@@ -302,11 +336,7 @@ void cciTipSendBlock(Tcb *tp, int len)
     {
     tp->inBuf[BlkOffBTBSN] = (u8)(BtHTBLK | (tp->uplineBsn << BlkShiftBSN));
     npuBipRequestUplineCanned(tp->inBuf, len);
-    tp->uplineBsn += 1;
-    if (tp->uplineBsn > 7)
-        {
-        tp->uplineBsn = 0;
-        }
+    tp->uplineBsn = (tp->uplineBsn + 1) & Mask3;
     }
 
 /*--------------------------------------------------------------------------
@@ -324,33 +354,7 @@ void cciTipSendMsg(Tcb *tp, int len)
     {
     tp->inBuf[BlkOffBTBSN] = (u8)(BtHTMSG | (tp->uplineBsn << BlkShiftBSN));
     npuBipRequestUplineCanned(tp->inBuf, len);
-    tp->uplineBsn += 1;
-    if (tp->uplineBsn > 7)
-        {
-        tp->uplineBsn = 0;
-        }
-    }
-
-/*--------------------------------------------------------------------------
-**  Purpose:        Send Acknowlegement
-**
-**  Parameters:     Name        Description.
-**                  tp          TCB pointer
-**
-**  Returns:        Nothing.
-**
-**------------------------------------------------------------------------*/
-void cciTipSendAck(Tcb *tp)
-    {
-    u8 buf[4];
-
-    buf[BlkOffBTBSN] = BtHTBACK | (u8)(tp->uplineBsn << BlkShiftBSN);
-    npuBipRequestUplineStatic(buf, sizeof(buf), BlkOffCN, tp->cn);
-    tp->uplineBsn += 1;
-    if (tp->uplineBsn > 7)
-        {
-        tp->uplineBsn = 0;
-        }
+    tp->uplineBsn = (tp->uplineBsn + 1) & Mask3;
     }
 
 /*--------------------------------------------------------------------------
@@ -367,8 +371,9 @@ void cciTipNotifySent(Tcb *tp, u8 blockSeqNo)
     {
     u8 buf[4];
 
-    buf[BlkOffBTBSN] = BtHTBACK | (u8)(blockSeqNo << BlkShiftBSN);
+    buf[BlkOffBTBSN] = BtHTBACK | (blockSeqNo & (BlkMaskBSN << BlkShiftBSN));
     npuBipRequestUplineStatic(buf, sizeof(buf), BlkOffCN, tp->cn);
+    tp->uplineBsn = ((blockSeqNo >> BlkShiftBSN) + 1) & Mask3;
     }
 
 /*--------------------------------------------------------------------------
@@ -391,10 +396,10 @@ void cciTipInputReset(Tcb *tp)
     *mp++ = netDevice->npuNode;                       // SN
     *mp++ = tp->cn;                                   // CN
     *mp++ = 0;                                        // BT
-    *mp++ = 5;                                        // DBC
-    *mp++ = 0;                                        // TCS
-    *mp++ = 0;                                        // TCS
-    *mp++ = 0;                                        // LV
+    *mp++ = 5;                                        // DBC (Interactive, No operation)
+    *mp++ = 0;                                        // Time
+    *mp++ = 0;                                        // Date
+    *mp++ = 0;                                        // Level
 
     /*
     **  Initialise buffer pointers.
@@ -434,7 +439,7 @@ void cciTipDiscardOutputQ(Tcb *tp)
     while ((bp = npuBipQueueExtract(&tp->outputQ)) != NULL)
         {
 /*
- *      if (bp->blockSeqNo != 0)
+ *      if (bp->doAckBsn)
  *          {
  *          blockAck[BlkOffCN]     = tp->cn;
  *          blockAck[BlkOffBTBSN] &= BlkMaskBT;
@@ -451,7 +456,6 @@ void cciTipDiscardOutputQ(Tcb *tp)
 **
 **  Parameters:     Name        Description.
 **                  tp          TCB pointer
-**                  cciTT       cci Terminal type (from line control block)
 **
 **  Returns:        Nothing.
 **
@@ -463,28 +467,55 @@ void cciTipConfigureTerminal(Tcb *tp)
     */
     switch (tp->cciDeviceType >> 5)
         {
-    case 0:
+    default:
+    case cciDtCONSOLE:
         tp->deviceType = DtCONSOLE;
-        tp->params     = defaultTc0;
         break;
 
-    case 1:
+    case cciDtCR:
         tp->deviceType = DtCR;
         break;
 
-    case 2:
+    case cciDtLP:
         tp->deviceType = DtLP;
         break;
 
-    case 3:
+    case cciDtCP:
         tp->deviceType = DtCP;
         break;
 
-    case 4:
+    case cciDtPR:
         tp->deviceType = DtPLOTTER;
         break;
         }
-    tp->codeSet = 0;
+
+    /*
+    ** set default terminal class based upon TIP type
+    */
+    switch (tp->tipType)
+        {
+    default:
+    case TtASYNC:
+        npuTipSetupTerminalClass(tp, Tc721);
+        break;
+
+    case TtHASP:
+        npuTipSetupTerminalClass(tp, TcHPRE);
+        if (tp->deviceType == DtCR)
+            {
+            tp->params.fvUBL = 1;
+            }
+        break;
+        }
+
+    tp->subTip   = 0;
+    tp->streamId = tp->cciTerminalAddress;
+    tp->codeSet  = 0;
+
+#if DEBUG
+    fprintf(cciLog, "Port %02x CN %02x TIP %s (%d) DT %s (%d) stream %d TC %d\n", tp->pcbp->claPort, tp->cn,
+        cciTipTipTypeToStr(tp->tipType), tp->tipType, cciTipDevTypeToStr(tp->deviceType), tp->deviceType, tp->streamId, tp->params.fvTC);
+#endif
     }
 
 /*--------------------------------------------------------------------------
@@ -508,71 +539,51 @@ Tcb *cciTipFindTcbForCN(u8 cn)
  **
  **--------------------------------------------------------------------------
  */
-
+#if DEBUG
 /*--------------------------------------------------------------------------
-**  Purpose:        Setup Default Terminal class parameters
+**  Purpose:        Translate a device type to a string representation
 **
 **  Parameters:     Name        Description.
+**                  devType     the device type
 **
-**  Returns:        Nothing.
+**  Returns:        string representation
 **
 **------------------------------------------------------------------------*/
-static void cciTipSetupDefaultTc0(void)
+static char *cciTipDevTypeToStr(u8 devType)
     {
-    defaultTc0.fvAbortBlock     = 'X' - 0x40;
-    defaultTc0.fvBlockFactor    = 1;
-    defaultTc0.fvBreakAsUser    = FALSE;
-    defaultTc0.fvBS             = ChrBS;
-    defaultTc0.fvUserBreak1     = 'P' - 0x40;
-    defaultTc0.fvUserBreak2     = 'T' - 0x40;
-    defaultTc0.fvEnaXUserBreak  = FALSE;
-    defaultTc0.fvCI             = 0;
-    defaultTc0.fvCIAuto         = FALSE;
-    defaultTc0.fvCN             = 'X' - 0x40;
-    defaultTc0.fvCursorPos      = TRUE;
-    defaultTc0.fvCT             = ChrESC;
-    defaultTc0.fvXCharFlag      = FALSE;
-    defaultTc0.fvXCnt           = 2043;
-    defaultTc0.fvXChar          = ChrCR;
-    defaultTc0.fvXTimeout       = FALSE;
-    defaultTc0.fvXModeMultiple  = FALSE;
-    defaultTc0.fvEOB            = ChrEOT;
-    defaultTc0.fvEOBterm        = 2;
-    defaultTc0.fvEOBCursorPos   = 3;
-    defaultTc0.fvEOL            = ChrCR;
-    defaultTc0.fvEOLTerm        = 1;
-    defaultTc0.fvEOLCursorPos   = 2;
-    defaultTc0.fvEchoplex       = TRUE;
-    defaultTc0.fvFullASCII      = FALSE;
-    defaultTc0.fvInFlowControl  = FALSE;
-    defaultTc0.fvXInput         = FALSE;
-    defaultTc0.fvInputDevice    = 0;
-    defaultTc0.fvLI             = 0;
-    defaultTc0.fvLIAuto         = FALSE;
-    defaultTc0.fvLockKeyboard   = FALSE;
-    defaultTc0.fvOutFlowControl = FALSE;
-    defaultTc0.fvOutputDevice   = 1;
-    defaultTc0.fvParity         = 2;
-    defaultTc0.fvPG             = FALSE;
-    defaultTc0.fvPL             = 24;
-    defaultTc0.fvPW             = 80;
-    defaultTc0.fvSpecialEdit    = FALSE;
-    defaultTc0.fvTC             = Tc721;
-    defaultTc0.fvXStickyTimeout = FALSE;
-    defaultTc0.fvXModeDelimiter = 0;
-    defaultTc0.fvDuplex         = FALSE;
-    defaultTc0.fvSolicitInput   = FALSE;
-    defaultTc0.fvCIDelay        = 0;
-    defaultTc0.fvLIDelay        = 0;
-    defaultTc0.fvHostNode       = netDevice->couplerNode;
-    defaultTc0.fvAutoConnect    = FALSE;
-    defaultTc0.fvPriority       = 1;
-    defaultTc0.fvUBL            = 7;
-    defaultTc0.fvUBZ            = 100;
-    defaultTc0.fvABL            = 2;
-    defaultTc0.fvDBL            = 2;
-    defaultTc0.fvDBZ            = 940;
-    defaultTc0.fvRIC            = 0;
-    defaultTc0.fvSDT            = 0;
-    defaultTc0.fvDO             = 1;
+    switch (devType)
+        {
+    case DtCONSOLE: return "CONSOLE";
+    case DtCR:      return "CR";
+    case DtLP:      return "LP";
+    case DtCP:      return "CP";
+    case DtPLOTTER: return "PL";
+    default:        return "Unknown";
+        }
     }
+
+/*--------------------------------------------------------------------------
+**  Purpose:        Translate a TIP type to a string representation
+**
+**  Parameters:     Name        Description.
+**                  tipType     the TIP type
+**
+**  Returns:        string representation
+**
+**------------------------------------------------------------------------*/
+static char *cciTipTipTypeToStr(u8 tipType)
+    {
+    switch (tipType)
+        {
+    case TtASYNC: return "ASCYNC";
+    case TtMODE4: return "MODE4";
+    case TtHASP:  return "HASP";
+    case TtX25:   return "X.25";
+    case TtBSC:   return "BSC";
+    case TtTT12:  return "RHASP";
+    case TtTT13:  return "NJE";
+    case Tt3270:  return "3270";
+    default:      return "Unknown";
+        }
+    }
+#endif

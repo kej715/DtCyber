@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------------
 **
-**  Copyright (c) 2003-2023, Tom Hunter, Joachim Siebold
+**  Copyright (c) 2003-2026, Tom Hunter, Joachim Siebold, Kevin Jordan
 **
 **  Name: cci_svm.c
 **
@@ -183,6 +183,11 @@ static Pcb *cciFindPcb(int port);
 static u8 cciGetPortFromPcb(Pcb *pcbp);
 static CciLcb *cciSvmGetLcbForPort(u8 port);
 
+#if DEBUG
+static char *cciSvmDevTypeToStr(u8 devType);
+static char *cciSvmTipTypeToStr(u8 tipType);
+#endif
+
 /*
 **  ----------------
 **  Public Variables
@@ -336,14 +341,14 @@ bool cciSvmConnectTerminal(Pcb *pcbp)
         npuBipRequestUplineStatic(buf, sizeof(cciUnsoliLineStatusResponse), 0, 0);
 
 #if DEBUG
-        fprintf(cciLog, "Connect terminal on CLA port %02x activate line %02x\n", port, port);
+        fprintf(cciLog, "Port %02x connect terminal\n", port);
 #endif
 
         return TRUE;
         }
 
 #if DEBUG
-        fprintf(cciLog, "Failed to connect terminal on CLA port %02x\n", port);
+    fprintf(cciLog, "Port %02x failed to connect terminal, state %d\n", port, lp->configState);
 #endif
 
     return FALSE;
@@ -362,10 +367,6 @@ void cciSvmSendDiscRequest(Tcb *tp)
     {
     u8     buf[16];
     CciLcb *lp;
-
-#if DEBUG
-    fprintf(cciLog, "Send TCN/TA/R for %.7s in state %u\n", tp->termName, tp->state);
-#endif
 
     switch (tp->state)
         {
@@ -394,6 +395,9 @@ void cciSvmSendDiscRequest(Tcb *tp)
             buf[11] = lp->numTerminals;
             npuBipRequestUplineStatic(buf, sizeof(cciUnsoliLineStatusResponse), 0, 0);
             tp->state = StTermNpuRequestDisconnect;
+#if DEBUG
+            fprintf(cciLog, "Send TCN/TA/R for %.7s in state %d\n", tp->termName, tp->state);
+#endif
             }
         break;
 
@@ -453,7 +457,17 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
     u8        tcbCn;
     NpuBuffer *respBuf;
 
-    fCode = (u16)((block[BlkOffPfc] << 8) | block[BlkOffSfc]);
+    cn = block[BlkOffCN];
+
+    if (cn != 0)
+        {
+        //
+        // If service message has non-0 connection number, forward it to the TIP which
+        // is better equipped to handle it.
+        //
+        cciTipProcessBuffer(bp, 0);
+        return;
+        }
 
     /*
     ** precheck
@@ -463,26 +477,13 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
     */
     if (bp->numBytes < BlkOffSfc + 1)
         {
-        if ((bp->numBytes == BlkOffBTBSN + 1) && (block[BlkOffCN] != 0))
-            {
-            /*
-            **  Exception to minimal service message:
-            **  For some strange reason INTERCOM sends an input acknowledgment
-            **  as a SVM - forward it to the TIP which is better equipped
-            **  to deal with this.
-            */
-            cciTipProcessBuffer(bp, 0);
-
-            return;
-            }
-
         /*
         **  Service message must be at least DN/SN/0/BSN/PFC/SFC.
         */
         logDtError(LogErrorLocation, "Short message: ");
         for (int i = 0; i < bp->numBytes; i++)
             {
-            logDtError(LogErrorLocation, " %x", bp->data[i]);
+            logDtError(LogErrorLocation, " %02x", bp->data[i]);
             }
         logDtError(LogErrorLocation, "\n");
 
@@ -494,27 +495,7 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
         return;
         }
 
-    /*
-    **  Connection number for all service messages must be zero.
-    */
-    cn = block[BlkOffCN];
-    if (cn != 0)
-        {
-        /*
-        **  Connection number out of range.
-        */
-        logDtError(LogErrorLocation, "Connection number is %u but must be zero in SVM messages %02X/%02X\n",
-                   cn, block[BlkOffPfc], block[BlkOffSfc]);
-
-        /*
-        **  Release downline buffer and return.
-        */
-        npuBipBufRelease(bp);
-
-        return;
-        }
-
-
+    fCode = (u16)((block[BlkOffPfc] << 8) | block[BlkOffSfc]);
     switch (fCode)
         {
     case FcConfLine:
@@ -532,7 +513,7 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
             /*
             **  Connection number out of range.
             */
-            logDtError(LogErrorLocation, "Port number out of range %02X/%02X\n",
+            logDtError(LogErrorLocation, "Port number out of range %02x/%02x\n",
                        block[BlkOffPfc], block[BlkOffSfc]);
 
             /*
@@ -548,7 +529,7 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
             /*
             **  illegal CLA port number
             */
-            logDtError(LogErrorLocation, "Illegal CLA port %02X number  %02X/%02X\n",
+            logDtError(LogErrorLocation, "Illegal CLA port %02x number  %02x/%02x\n",
                        port, block[BlkOffPfc], block[BlkOffSfc]);
 
             /*
@@ -564,7 +545,7 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
             /*
             **  associated CLA port configured
             */
-            logDtError(LogErrorLocation, "CLA port %02X not configured %02X/%02X\n",
+            logDtError(LogErrorLocation, "CLA port %02x not configured %02x/%02x\n",
                        port, block[BlkOffPfc], block[BlkOffSfc]);
 
             /*
@@ -586,7 +567,7 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
         /*
         ** No NPU buffer available for response
         */
-        logDtError(LogErrorLocation, "No response buffer available for SVM messages %02X/%02X\n",
+        logDtError(LogErrorLocation, "No response buffer available for SVM messages %02x/%02x\n",
                    block[BlkOffPfc], block[BlkOffSfc]);
 
         /*
@@ -628,48 +609,70 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
             }
 
         /*
-        ** We only support switched asynchronous lines at the moment
+        ** Validate line type
         */
-        if (block[BlkOffLt] != 6)
+        switch (block[BlkOffLt])
             {
+        case 2: // FDX, dedicated, controlled, synchronous
+        case 3: // FDX, dedicated, constant,   synchronous
+        case 6: // FDX, switched,  constant,   asynchronous
+        case 7: // FDX, dedicated, constant,   asynchronous
+        case 9: // FDX, switched,  constant,   asynchronous
+            break;
+
+        case 1: // HDX, switched,  controlled, synchronous
+        case 4: // HDX, dedicated, controlled, asynchronous
+        case 5: // HDX, switched,  controlled, asynchronous
+        case 8: // HDX, switched,  controlled, asynchronous
+        default:
 #if DEBUG
-            logDtError(LogErrorLocation, "Port: %u illegal line type %u\n", port, block[BlkOffLt]);
+            logDtError(LogErrorLocation, "Port %02x unsupported line type %02x\n", port, block[BlkOffLt]);
+            fprintf(cciLog, "Port %02x unsupported line type %02x\n", port, block[BlkOffLt]);
 #endif
             rc  = rcConfLineInvalidLineType;
             err = TRUE;
             break;
             }
+        if (err) break;
 
         /*
-        ** We only support tip type TTY with autorecognition at the moment
+        ** Validate terminal type
         */
-/*
- *          if (block[BlkOffTt] != 0x88)
- *              {
+        switch ((block[BlkOffTt] >> 3) & Mask4)
+            {
+        case cciTipTTY:
+            break;
+
+        case cciTipHASP:
+            break;
+
+        default:
+            rc  = rcConfLineInvalidTermType;
+            err = TRUE;
+            break;
+            }
+        if (err)
+            {
  #if DEBUG
- *                  logDtError(LogErrorLocation, "Port: %u illegal terminal type %u\n",port,block[BlkOffTt]);
+            logDtError(LogErrorLocation, "Port %02x unsupported terminal type %02x\n", port, block[BlkOffTt]);
+            fprintf(cciLog, "Port %02x unsupported terminal type %02x\n", port, block[BlkOffTt]);
  #endif
- *                  rc= rcConfLineInvalidTermType;
- *                  err = TRUE;
- *                  break;
- *              }
- */
+            break;
+            }
         pcbp->cciWaitForTcb = TRUE;
         lp->configState     = cciLnConfConfigured;
         lp->port            = port;
         lp->lineType        = block[BlkOffLt];
-        lp->terminalType    = block [BlkOffTt];
+        lp->terminalType    = block[BlkOffTt];
         lp->lineState       = cciLnStatInoperative;
         pcbp->cciIsDisabled = TRUE;
         cciSvmParseLnFnFv(block, 10, bp->numBytes, lp);
         numLines++;
 
 #if DEBUG
-        fprintf(cciLog, "Line config P: %d  LT %d TT: %d RC: %d\n", port, block[BlkOffLt],
-                block[BlkOffTt], rc);
+        fprintf(cciLog, "Port %02x LT %02x TT %02x configured\n", port, block[BlkOffLt], block[BlkOffTt]);
 #endif
         break;
-
 
     /*
     ** enable line
@@ -680,49 +683,48 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
             /*
             ** Line not configured
             */
+ #if DEBUG
+            logDtError(LogErrorLocation, "Port %02x invalid state %d on enable\n", port, lp->configState);
+            fprintf(cciLog, "Port %02x invalid state %d on enable\n", port, lp->configState);
+ #endif
             rc  = rcLnStatLineInvalidState;
             err = TRUE;
             break;
             }
 
-        /*
-        ** we already checked the line type above
-        */
-        if (lp->lineType == 6)
-            {
-            lp->configState     = cciLnConfInoperativeWaiting;
-            pcbp->cciIsDisabled = FALSE;
-            lp->lineState       = cciLnStatNoRing;
-            rc                  = (u8)lp->lineState;
-            }
+        lp->configState     = cciLnConfInoperativeWaiting;
+        pcbp->cciIsDisabled = FALSE;
+        lp->lineState       = cciLnStatNoRing;
+        rc                  = (u8)lp->lineState;
 #if DEBUG
-        fprintf(cciLog, "Line enable P %d CNF %d RC %d\n", port, lp->configState, rc);
+        fprintf(cciLog, "Port %02x enabled\n", port);
 #endif
         break;
 
+    /*
+    ** disable line
+    */
     case FcDisaLine:
         if (lp->configState != cciLnConfInoperativeWaiting)
             {
             /*
             ** Line not configured
             */
+ #if DEBUG
+            logDtError(LogErrorLocation, "Port %02x invalid state %d on disable\n", port, lp->configState);
+            fprintf(cciLog, "Port %02x invalid state %d on disable\n", port, lp->configState);
+ #endif
             rc  = rcLnStatLineInvalidState;
             err = TRUE;
             break;
             }
 
-        /*
-        ** we already checked the line type above
-        */
-        if (lp->lineType == 6)
-            {
-            lp->configState     = cciLnConfConfigured;
-            lp->lineState       = cciLnStatInoperative;
-            pcbp->cciIsDisabled = TRUE;
-            rc                  = (u8)lp->lineState;
-            }
+        lp->configState     = cciLnConfConfigured;
+        lp->lineState       = cciLnStatInoperative;
+        pcbp->cciIsDisabled = TRUE;
+        rc                  = (u8)lp->lineState;
 #if DEBUG
-        fprintf(cciLog, "Line disable P %d CNF %d RC %d\n", port, lp->configState, rc);
+        fprintf(cciLog, "Port %02x disabled\n", port);
 #endif
         break;
 
@@ -735,57 +737,42 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
             /*
             ** Line not configured
             */
+ #if DEBUG
+            logDtError(LogErrorLocation, "Port %02x invalid state %d on disconnect\n", port, lp->configState);
+            fprintf(cciLog, "Port %02x invalid state %d on disconnect\n", port, lp->configState);
+ #endif
             rc  = rcLnStatLineInvalidState;
             err = TRUE;
             break;
             }
 
         /*
-        ** we already checked the line type above
-        */
-        if (lp->lineType == 6)
-
-        /*
         ** check, if we have already configured terminals
         */
+        if (lp->numTerminals != 0)
             {
-            if (lp->numTerminals != 0)
-
             /*
             ** line disconnect requested by host (not implemented)
             */
-                {
 #if DEBUG
-                logDtError(LogErrorLocation, "Unhandled host line disconnect request P: %d State %d numTerm %d\n",
-                           port, lp->lineState, lp->numTerminals);
+            logDtError(LogErrorLocation, "Port %02x unhandled host line disconnect request, state %d terminals %d\n",
+                port, lp->lineState, lp->numTerminals);
+            fprintf(cciLog, "Port %02x unhandled host line disconnect request, state %d terminals %d\n",
+                port, lp->lineState, lp->numTerminals);
 #endif
-                rc = cciLnStatInoperative;
-                break;
-                }
-
-            /*
-            ** no terminals, set line to enabled state waiting for ring
-            */
-            lp->configState     = cciLnConfInoperativeWaiting;
-            lp->lineState       = cciLnStatNoRing;
-            pcbp->cciIsDisabled = FALSE;
-            rc                  = (u8)lp->lineState;
-            }
-
-        else
-
-        /*
-        ** unsupported line type, set line to inoperative
-        */
-            {
-            lp->configState     = cciLnConfConfigured;
-            lp->lineState       = cciLnStatInoperative;
-            pcbp->cciIsDisabled = TRUE;
             rc = cciLnStatInoperative;
             break;
             }
+
+        /*
+        ** no terminals, set line to enabled state waiting for ring
+        */
+        lp->configState     = cciLnConfInoperativeWaiting;
+        lp->lineState       = cciLnStatNoRing;
+        pcbp->cciIsDisabled = FALSE;
+        rc                  = (u8)lp->lineState;
 #if DEBUG
-        fprintf(cciLog, "Line disconnect P %d CFS %d RC %d\n", port, lp->configState, rc);
+        fprintf(cciLog, "Port %02x disconnected\n", port);
 #endif
         break;
 
@@ -793,14 +780,6 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
     ** configure terminal
     */
     case FcConfTerm:
-
-        if (lp->configState != cciLnConfOperationalNoTcbs)
-            {
-            rc  = rcConfTermLineInoperative;
-            err = TRUE;
-            break;
-            }
-
         tp = cciSvmProcessTerminalConfig(port, bp, lp);
         if (tp != NULL)
             {
@@ -808,9 +787,21 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
             npuNetSetMaxCN(tp->cn);
 
             /*
-            ** notify connection, to async only at the moment
+            ** notify connection
             */
-            npuAsyncNotifyTermConnect(tp);
+            switch (tp->tipType)
+                {
+            case TtASYNC:
+                npuAsyncNotifyTermConnect(tp);
+                break;
+
+            case TtHASP:
+                npuHaspNotifyTermConnect(tp);
+                break;
+
+            default:
+                break;
+                }
             npuNetConnected(tp);
             }
         else
@@ -825,7 +816,8 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
         pcbp->cciWaitForTcb = FALSE;
 
 #if DEBUG
-        fprintf(cciLog, "Configure terminal P %d CN %d RC %d\n", port, tp->cn, rc);
+        fprintf(cciLog, "Port %02x CN %02x TIP %s (%d) TC %d DT %s (%d) stream %d configured\n", port, tp->cn, cciSvmTipTypeToStr(tp->tipType), tp->tipType,
+            tp->params.fvTC, cciSvmDevTypeToStr(tp->deviceType), tp->deviceType, tp->streamId);
 #endif
         break;
 
@@ -842,6 +834,10 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
         */
         if (lp->configState == cciLnConfNotConfigured)
             {
+ #if DEBUG
+            logDtError(LogErrorLocation, "Port %02x invalid state %d on reconfigure\n", port, lp->configState);
+            fprintf(cciLog, "Port %02x invalid state %d on reconfigure\n", port, lp->configState);
+ #endif
             rc  = rcDelTermInvalidLine;
             err = TRUE;
             break;
@@ -849,6 +845,10 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
 
         if (tp->state == StTermIdle)
             {
+ #if DEBUG
+	    logDtError(LogErrorLocation, "Port %02x terminal not yet configured on reconfigure\n", port);
+            fprintf(cciLog, "Port %02x terminal not yet configured on reconfigure\n", port);
+ #endif
             rc  = rcDelTermNotConfigured;
             err = TRUE;
             break;
@@ -858,7 +858,7 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
         ** we have to check what to do here
         */
 #if DEBUG
-        fprintf(cciLog, "Reconfigure terminal P %d CN %d RC %d\n", port, tp->cn, rc);
+        fprintf(cciLog, "Port %02x CN %02x reconfigured\n", port, tp->cn);
 #endif
         break;
 
@@ -874,6 +874,10 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
         */
         if (lp->configState == cciLnConfNotConfigured)
             {
+ #if DEBUG
+            logDtError(LogErrorLocation, "Port %02x invalid state %d on delete\n", port, lp->configState);
+            fprintf(cciLog, "Port %02x invalid state %d on delete\n", port, lp->configState);
+ #endif
             rc  = rcDelTermInvalidLine;
             err = TRUE;
             break;
@@ -881,6 +885,10 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
 
         if (tp->state == StTermIdle)
             {
+ #if DEBUG
+	    logDtError(LogErrorLocation, "Port %02x terminal not yet configured on delete\n", port);
+            fprintf(cciLog, "Port %02x terminal not yet configured on delete\n", port);
+ #endif
             rc  = rcDelTermNotConfigured;
             err = TRUE;
             break;
@@ -922,7 +930,7 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
             }
 
 #if DEBUG
-        fprintf(cciLog, "Delete terminal P %d CN: %d rc %d\n", port, cn, rc);
+        fprintf(cciLog, "Port %02x CN %02x deleted\n", port, cn);
 #endif
         break;
 
@@ -1038,13 +1046,13 @@ void cciSvmProcessBuffer(NpuBuffer *bp)
 #if DEBUG
     if (port > 0)
         {
-        fprintf(cciLog, "lcb port %x cfs  %x lTp %x termTp %x speedIdx %x  numTerminals %x\n",
+        fprintf(cciLog, "Port %02x state %d LT %02x TT %02x speed %d terminals %d\n",
                 port, lp->configState, lp->lineType, lp->terminalType, lp->speedIndex,
                 lp->numTerminals);
         }
     if (cn > 0)
         {
-        fprintf(cciLog, "tcb port %x ca  %x ta %x dt %x cn %x\n",
+        fprintf(cciLog, "Port %02x CA %02x TA %02x DT %02x CN %02x\n",
                 port, tp->cciClusterAddress, tp->cciTerminalAddress, tp->cciDeviceType, cn);
         }
 #endif
@@ -1094,7 +1102,7 @@ void cciSvmParseLnFnFv(u8 *block, int start, int end, CciLcb *lp)
     }
 
 /*--------------------------------------------------------------------------
-**  Purpose:        Parse Terminal FN/FV for Service Messages
+**  Purpose:        Parse Terminal FN/FV for service messages
 **
 **  Parameters:     Name        Description.
 **                  block       SM buffer address
@@ -1107,18 +1115,22 @@ void cciSvmParseLnFnFv(u8 *block, int start, int end, CciLcb *lp)
 **------------------------------------------------------------------------*/
 void cciSvmParseTFnFv(u8 *block, int start, int end, Tcb *tp)
     {
+    u8  fn;
+    u8  fv;
     int i;
 
     block += start;
 #if DEBUG
-    fprintf(cciLog, "Terminal params: ");
+    fprintf(cciLog, "Port %02x CN %02x terminal params:\n", tp->pcbp->claPort, tp->cn);
 #endif
     for (i = start; i < end ; i += 2)
         {
+        fn = *block++;
+        fv = *block++;
 #if DEBUG
-        fprintf(cciLog, " %d %x ", *block, *(block + 1));
+        fprintf(cciLog, "  FN %d FV %02x\n", fn, fv);
 #endif
-        switch (*block)
+        switch (fn)
             {
         case BSTCLASS:
             break;
@@ -1127,6 +1139,7 @@ void cciSvmParseTFnFv(u8 *block, int start, int end, Tcb *tp)
             break;
 
         case BSCN:
+            tp->cn = fv;
             break;
 
         case BSNPU:
@@ -1142,6 +1155,7 @@ void cciSvmParseTFnFv(u8 *block, int start, int end, Tcb *tp)
             break;
 
         case BSPGWIDTH:
+            tp->params.fvPW = fv;
             break;
 
         case BSBLKLL:
@@ -1171,11 +1185,7 @@ void cciSvmParseTFnFv(u8 *block, int start, int end, Tcb *tp)
         default:
             break;
             }
-        block += 2;
         }
-#if DEBUG
-    fprintf(cciLog, "\n");
-#endif
     }
 
 /*--------------------------------------------------------------------------
@@ -1206,18 +1216,18 @@ static Tcb *cciSvmProcessTerminalConfig(u8 claPort, NpuBuffer *bp, CciLcb *lp)
     u8   cn;
     Pcb  *pcbp;
     Tcb  *tp;
-    u8   *block = bp->data;
+    u8   *block;
     char tName[8];
 
 #if DEBUG
-    fprintf(cciLog, "Process terminal configuration reply for port %02x\n", claPort);
+    fprintf(cciLog, "Port %02x process terminal configuration request\n", claPort);
 #endif
 
     pcbp = cciFindPcb(claPort);
     if (pcbp == NULL)
         {
 #if DEBUG
-        fprintf(cciLog, "PCB not found for port 0x%02x\n", claPort);
+        fprintf(cciLog, "Port %02x PCB not found\n", claPort);
 #endif
 
         return NULL;
@@ -1226,7 +1236,7 @@ static Tcb *cciSvmProcessTerminalConfig(u8 claPort, NpuBuffer *bp, CciLcb *lp)
     if (pcbp->connFd <= 0)
         {
 #if DEBUG
-        fprintf(cciLog, "TCB not allocated for port 0x%02x because network connection is closed\n", claPort);
+        fprintf(cciLog, "Port %02x TCB not allocated because network connection is closed\n", claPort);
 #endif
 
         return NULL;
@@ -1235,12 +1245,13 @@ static Tcb *cciSvmProcessTerminalConfig(u8 claPort, NpuBuffer *bp, CciLcb *lp)
     /*
     **  Reset Tcb and extract configuration.
     */
-    cn = block[11];
-    tp = cciTipFindTcbForCN(cn);
+    block = bp->data;
+    cn    = block[11];
+    tp    = cciTipFindTcbForCN(cn);
     if (tp->state != StTermIdle)
         {
 #if DEBUG
-        fprintf(cciLog, "TCB for port 0x%02x not available\n", claPort);
+        fprintf(cciLog, "Port %02x TCB for connection %02x not available\n", claPort, cn);
 #endif
 
         return NULL;
@@ -1256,7 +1267,33 @@ static Tcb *cciSvmProcessTerminalConfig(u8 claPort, NpuBuffer *bp, CciLcb *lp)
     /*
     **  terminal name
     */
-    sprintf(tName, "C%2.2X%2.2X%2.2X", tp->cciPort, tp->cciClusterAddress, tp->cciTerminalAddress);
+    switch (tp->cciDeviceType >> 5)
+        {
+    case cciDtCONSOLE:
+        strcpy(tName, "CO");
+        break;
+
+    case cciDtCR:
+        strcpy(tName, "CR");
+        break;
+
+    case cciDtLP:
+        strcpy(tName, "LP");
+        break;
+
+    case cciDtCP:
+        strcpy(tName, "CP");
+        break;
+
+    case cciDtPR:
+        strcpy(tName, "PL");
+        break;
+    
+default:
+        strcpy(tName, "XX");
+        break;
+        }
+    sprintf(tName + 2, "%X%XP%02X", tp->cciClusterAddress & Mask4, tp->cciTerminalAddress & Mask4, tp->cciPort);
     memcpy(tp->termName, tName, 7);
 
     /*
@@ -1265,42 +1302,32 @@ static Tcb *cciSvmProcessTerminalConfig(u8 claPort, NpuBuffer *bp, CciLcb *lp)
     tp->pcbp = pcbp;
 
     /*
-    ** map CCI tip to CCP tip
+    ** map CCI tip type to CCP tip type
     */
-    switch ((lp->terminalType >> 3) & 0xF)
+    switch ((lp->terminalType >> 3) & Mask4)
         {
-    case 1:
+    case cciTipTTY:
         tp->tipType = TtASYNC;
         break;
 
-/*
- *      case 2:
- *           tp->tipType= TtMODE4;
- *           break;
- *      case 3:
- *           tp->tipType= TtHASP;
- *           break;
- *      case 4:
- *           tp->tipType= TtBSC;
- *           break;
- */
+    case cciTipHASP:
+        tp->tipType = TtHASP;
+        break;
+
+    case cciTipMODE4:
+    case cciTipBSC:
     default:
 #if DEBUG
-        fprintf(cciLog, "Invalid connection type for terminal configuration: %d\n",
-                tp->pcbp->ncbp->connType);
+        fprintf(cciLog, "Port %02x unsupported terminal type for terminal configuration: %02x\n",
+                claPort, lp->terminalType);
 #endif
-
         return NULL;
         }
-    tp->subTip = 0;
-
-    tp->streamId = 0;    // not used for ASYNC
 
     /*
     ** configure Terminal (set deviceType, code set and assign params)
     */
     cciTipConfigureTerminal(tp);
-    tp->params.fvTC = Tc721;
 
     /*
     **  Find owning console
@@ -1309,7 +1336,7 @@ static Tcb *cciSvmProcessTerminalConfig(u8 claPort, NpuBuffer *bp, CciLcb *lp)
     if (tp->owningConsole == NULL)
         {
 #if DEBUG
-        fprintf(cciLog, "Failed to find owning console for %.7s, port 0x%02x\n", tp->termName, claPort);
+        fprintf(cciLog, "Port %02x failed to find owning console for %.7s\n", claPort, tp->termName);
 #endif
 
         return NULL;
@@ -1428,7 +1455,7 @@ Pcb *cciFindPcb(int port)
 **------------------------------------------------------------------------*/
 u8 cciGetPortFromPcb(Pcb *pcbp)
     {
-    return (pcbp->claPort);
+    return pcbp->claPort;
     }
 
 /*--------------------------------------------------------------------------
@@ -1440,7 +1467,56 @@ u8 cciGetPortFromPcb(Pcb *pcbp)
 **  Returns:        CCI port number
 **
 **------------------------------------------------------------------------*/
-CciLcb * cciSvmGetLcbForPort(u8 port)
+CciLcb *cciSvmGetLcbForPort(u8 port)
     {
-    return (&cciLcbs[port]);
+    return &cciLcbs[port];
     }
+
+#if DEBUG
+/*--------------------------------------------------------------------------
+**  Purpose:        Translate a device type to a string representation
+**
+**  Parameters:     Name        Description.
+**                  devType     the device type
+**
+**  Returns:        string representation
+**
+**------------------------------------------------------------------------*/
+static char *cciSvmDevTypeToStr(u8 devType)
+    {
+    switch (devType)
+        {
+    case DtCONSOLE: return "CONSOLE";
+    case DtCR:      return "CR";
+    case DtLP:      return "LP";
+    case DtCP:      return "CP";
+    case DtPLOTTER: return "PL";
+    default:        return "Unknown";
+        }
+    }
+
+/*--------------------------------------------------------------------------
+**  Purpose:        Translate a TIP type to a string representation
+**
+**  Parameters:     Name        Description.
+**                  tipType     the TIP type
+**
+**  Returns:        string representation
+**
+**------------------------------------------------------------------------*/
+static char *cciSvmTipTypeToStr(u8 tipType)
+    {
+    switch (tipType)
+        {
+    case TtASYNC: return "ASCYNC";
+    case TtMODE4: return "MODE4";
+    case TtHASP:  return "HASP";
+    case TtX25:   return "X.25";
+    case TtBSC:   return "BSC";
+    case TtTT12:  return "RHASP";
+    case TtTT13:  return "NJE";
+    case Tt3270:  return "3270";
+    default:      return "Unknown";
+        }
+    }
+#endif

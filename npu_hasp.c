@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------------
 **
-**  Copyright (c) 2019-2025, Kevin Jordan
+**  Copyright (c) 2019-2026, Kevin Jordan
 **
 **  Name: npu_hasp.c
 **
@@ -33,7 +33,7 @@
 **--------------------------------------------------------------------------
 */
 
-#define DEBUG    0
+#define DEBUG 0
 
 /*
 **  -------------
@@ -62,6 +62,7 @@
 #include "types.h"
 #include "proto.h"
 #include "npu.h"
+#include "cci.h"
 
 /*
 **  -----------------
@@ -70,11 +71,12 @@
 */
 
 #define BlockCushion          140
+#define CciPduHdrLen          8
+#define CciPruDataSize        1280
+#define CcpPduHdrLen          5
+#define CcpPruDataSize        1280
 #define DeadPeerTimeout       15000
-#define HaspPduHdrLen         5
-#define HaspMaxPruDataSize    1280
 #define HaspStartTimeout      (5 * 60 * 1000)
-#define InBufThreshold        (HaspMaxPruDataSize + HaspPduHdrLen)
 #define MaxRetries            5
 #define PauseTimeout          100
 #define RecvTimeout           5000
@@ -187,7 +189,8 @@ static int  npuHaspSendEofRecord(Tcb *tp);
 static int  npuHaspSendRecordHeader(Tcb *tp, u8 srcb);
 static int  npuHaspSendRecordStrings(Tcb *tp, u8 *data, int len);
 static void npuHaspSendSignonRecord(Tcb *tp, u8 *data, int len);
-static void npuHaspSendUplineData(Tcb *tp, u8 *data, int len);
+static void npuHaspSendUplineCmd(Tcb *tp, u8 *cmd, int len);
+static void npuHaspSendUplineData(Tcb *tp, u8 *data, int len, u8 blockType, u8 dbc, u8 level);
 static void npuHaspSendUplineEoiAcctg(Tcb *tp, u8 sfc);
 static void npuHaspSendUplineEOS(Tcb *tp);
 static void npuHaspStageUplineData(Scb *scbp, u8 *data, int len);
@@ -195,6 +198,7 @@ static void npuHaspTransmitQueuedBlocks(Tcb *tp);
 static u8   npuHaspTranslateSrcbToFe(u8 cc);
 
 #if DEBUG
+static char *npuHaspDevTypeToStr(u8 devType);
 static void npuHaspLogBytes(u8 *bytes, int len, CharEncoding encoding);
 static void npuHaspLogDevParam(Tcb *tp, u8 fn, u8 fv);
 static void npuHaspLogFileParam(Tcb *tp, u8 fn, u8 fv);
@@ -225,11 +229,46 @@ static u8 rtiRecord    [] = { 0x90, 0x80, 0x00 };
 static u8 dcEoi        [] = { 050, 047, 005, 017, 011 }; //  /*EOI
 static u8 dcEor        [] = { 050, 047, 005, 017, 022 }; //  /*EOR
 
+static thread_local u8  haspPduHdrLen;
+static thread_local u16 haspUplineThreshold;
+
 #if DEBUG
 static thread_local FILE *npuHaspLog = NULL;
 static thread_local char npuHaspLogBuf[LogLineLength + 1];
 static thread_local int  npuHaspLogBytesCol = 0;
 #endif
+
+/*
+**  Function tables to interface to either CCP or CCI functions.
+**  Indexed by NetDevType
+*/
+static bool (*svmConnectTerminal[])(Pcb *bp) =
+    {
+    npuSvmConnectTerminal,
+    cciSvmConnectTerminal,
+    npuSvmConnectTerminal
+    };
+
+static void (*svmSendDiscRequest[])(Tcb *tp) =
+    {
+    npuSvmSendDiscRequest,
+    cciSvmSendDiscRequest,
+    npuSvmSendDiscRequest
+    };
+
+static void (*tipNotifySent[])(Tcb *tp, u8 blockSeqNo) =
+    {
+    npuTipNotifySent,
+    cciTipNotifySent,
+    npuTipNotifySent
+    };
+
+static void (*sendUplineData[])(Tcb *tp, u8 *data, int len, u8 blockType, u8 dbc, u8 level) =
+    {
+    npuHaspSendUplineData,
+    cciHaspSendUplineData,
+    npuHaspSendUplineData
+    };
 
 /*
  **--------------------------------------------------------------------------
@@ -411,8 +450,15 @@ void npuHaspTryOutput(Pcb *pcbp)
                         }
                     if ((scbp != NULL) && scbp->isTerminateRequested)
                         {
-                        npuHaspSendUplineEoiAcctg(scbp->tp, SfcIOT);
-                        scbp->isTerminateRequested = FALSE;
+                        if (netDevice->type != NPU_CCI)
+                            {
+                            npuHaspSendUplineEoiAcctg(scbp->tp, SfcIOT);
+                            }
+                        scbp->recordCount           = 0;
+                        scbp->lastSRCB              = 0;
+                        scbp->pruFragmentSize       = 0;
+                        scbp->isPruFragmentComplete = scbp->tp->deviceType == DtLP;
+                        scbp->isTerminateRequested  = FALSE;
                         }
                     }
 
@@ -611,9 +657,10 @@ void npuHaspProcessDownlineData(Tcb *tp, NpuBuffer *bp, bool last)
         /*
         **  Process PRU data.
         **
-        **  RBF sends PRU data on print and punch streams. PRU data can be encoded
-        **  in ASCII or Display Code. Display Code characters are right justified
-        **  in 8-bit bytes. Records are terminated by 0xff bytes in both cases.
+        **  RBF and INTERCOM send PRU data on print and punch streams. PRU data
+        **  can be encoded in ASCII or Display Code. Display Code characters are
+        **  right justified in 8-bit bytes. Records are terminated by 0xff bytes
+        **  in both cases.
         **
         **  Additionally, the Data Block Clarifier byte at the beginning of every
         **  downline block indicates whether the block represents EOR, EOI, or
@@ -627,7 +674,13 @@ void npuHaspProcessDownlineData(Tcb *tp, NpuBuffer *bp, bool last)
             **  flush PRU fragment data, if any, or queue an empty block
             **  that triggers acknowledgement, if necessary.
             */
-            if (scbp->pruFragmentSize > 0)
+            if (netDevice->type == NPU_CCI && (dbc & DbcEOI) != 0)
+                {
+                npuHaspSendBlockHeader(tp);
+                npuHaspSendEofRecord(tp);
+                npuHaspSendBlockTrailer(tp);
+                }
+            else if (scbp->pruFragmentSize > 0)
                 {
                 npuHaspSendBlockHeader(tp);
                 npuHaspFlushPruFragment(tp);
@@ -674,10 +727,15 @@ void npuHaspProcessDownlineData(Tcb *tp, NpuBuffer *bp, bool last)
             if (scbp->params.fvFileType == ASC)
                 {
                 fp = scbp->pruFragment + scbp->pruFragmentSize;
-                while (len-- > 0)
+                while (len > 0)
                     {
-                    c = *blk++;
-                    if (c == 0xff)
+                    c    = *blk++;
+                    len -= 1;
+                    if (c == 0x00 && len > 0 && *blk == 0xff)
+                        {
+                        continue;
+                        }
+                    else if (c == 0xff)
                         {
                         scbp->isPruFragmentComplete = TRUE;
                         break;
@@ -692,10 +750,15 @@ void npuHaspProcessDownlineData(Tcb *tp, NpuBuffer *bp, bool last)
             else // Display Code
                 {
                 fp = scbp->pruFragment + scbp->pruFragmentSize;
-                while (len-- > 0)
+                while (len > 0)
                     {
-                    c = *blk++;
-                    if (c == 0xff)
+                    c    = *blk++;
+                    len -= 1;
+                    if (c == 0x00 && len > 0 && *blk == 0xff)
+                        {
+                        continue;
+                        }
+                    else if (c == 0xff)
                         {
                         scbp->isPruFragmentComplete = TRUE;
                         break;
@@ -723,13 +786,17 @@ void npuHaspProcessDownlineData(Tcb *tp, NpuBuffer *bp, bool last)
                 blockLen      = 0;
                 }
             }
-        if ((dbc & DbcAcctg) == DbcAcctg) // EOI accounting record
+        /*
+        **  If the PRU contains an accounting record, and the network device
+        **  is running/emulating CCP, then it is the final PRU of a file.
+        **  For a network device running CCI, the final PRU of a file is
+        **  indicated by a DBC with the EOI flag set. In either of these
+        **  cases, flush any data that might have been collected, and send a
+        **  HASP end-of-file indication.
+        */
+        if (((dbc & DbcAcctg) == DbcAcctg)                          // CCP accounting record
+            || ((dbc & DbcEOI) != 0 && netDevice->type == NPU_CCI)) // CCI EOI indication
             {
-            /*
-            **  If the PRU contains an accounting record, then it is the final
-            **  PRU of a file, so flush any data that might have been collected,
-            **  and send a HASP end-of-file indication.
-            */
             if (scbp->pruFragmentSize > 0)
                 {
                 if (blockLen == 0)
@@ -761,7 +828,7 @@ void npuHaspProcessDownlineData(Tcb *tp, NpuBuffer *bp, bool last)
         /*
         **  Process normal (non-transparent) data.
         **
-        **  NVF and RBF send normal data on console streams.  Records of normal
+        **  NVF, RBF, and INTERCOM send normal data on console streams.  Records of normal
         **  streams are delimited by ASCII <US> characters.
         */
         if ((pcbp->controls.hasp.isSignedOn == FALSE) && (pcbp->ncbp->connType == ConnTypeRevHasp))
@@ -770,7 +837,7 @@ void npuHaspProcessDownlineData(Tcb *tp, NpuBuffer *bp, bool last)
             fprintf(npuHaspLog, "Port %02x: not signed on yet, data discarded from stream %u (%.7s)\n",
                     pcbp->claPort, tp->streamId, tp->termName);
 #endif
-            npuTipNotifySent(tp, bp->data[BlkOffBTBSN]);
+            tipNotifySent[netDevice->type](tp, bp->data[BlkOffBTBSN]);
 
             return;
             }
@@ -850,7 +917,7 @@ void npuHaspProcessDownlineData(Tcb *tp, NpuBuffer *bp, bool last)
             pcbp->controls.hasp.downlineBSN = 0;
             npuHaspSendSignonRecord(tp, blk, recordLen);
             }
-        npuTipNotifySent(tp, bp->data[BlkOffBTBSN]);
+        tipNotifySent[netDevice->type](tp, bp->data[BlkOffBTBSN]);
         }
     else
         {
@@ -1685,7 +1752,7 @@ void npuHaspProcessUplineData(Pcb *pcbp)
                     break;
                     }
 #if DEBUG
-                if (i >= sizeof(buf))
+                if (i >= (int)sizeof(buf))
                     {
                     fprintf(npuHaspLog, "Port %02x: received signon record\n", pcbp->claPort);
                     npuHaspLogBytes(buf, i, EBCDIC);
@@ -1949,12 +2016,27 @@ void npuHaspNotifyAck(Tcb *tp, u8 bsn)
 **------------------------------------------------------------------------*/
 bool npuHaspNotifyNetConnect(Pcb *pcbp, bool isPassive)
     {
+    u16 haspPruDataSize;
+
 #if DEBUG
     fprintf(npuHaspLog, "Port %02x: network connection indication\n", pcbp->claPort);
 #endif
+
     npuHaspResetPcb(pcbp);
 
-    return npuSvmConnectTerminal(pcbp);
+    if (netDevice->type == NPU_CCI)
+        {
+        haspPduHdrLen   = CciPduHdrLen;
+        haspPruDataSize = CciPruDataSize;
+        }
+    else
+        {
+        haspPduHdrLen   = CcpPduHdrLen;
+        haspPruDataSize = CcpPruDataSize;
+        }
+    haspUplineThreshold = haspPduHdrLen + haspPruDataSize;
+
+    return svmConnectTerminal[netDevice->type](pcbp);
     }
 
 /*--------------------------------------------------------------------------
@@ -1976,7 +2058,7 @@ void npuHaspNotifyNetDisconnect(Pcb *pcbp)
     tp = pcbp->controls.hasp.consoleStream.tp;
     if (tp != NULL)
         {
-        npuSvmSendDiscRequest(tp);
+        svmSendDiscRequest[netDevice->type](tp);
         }
     else
         {
@@ -2015,7 +2097,7 @@ void npuHaspNotifyStartInput(Tcb *tp, u8 sfc)
         }
     else
         {
-        fprintf(npuHaspLog, "Port %02x: SI/MONTR command received for stream %d (%.7s) that has no SCB\n",
+        fprintf(npuHaspLog, "Port %02x: SI/NONTR command received for stream %d (%.7s) that has no SCB\n",
                 tp->pcbp->claPort, tp->streamId, tp->termName);
 #endif
         }
@@ -2043,13 +2125,13 @@ void npuHaspNotifyTermConnect(Tcb *tp)
     scbp       = NULL;
 
 #if DEBUG
-    fprintf(npuHaspLog, "Port %02x: connect stream %d (%.7s)\n", pcbp->claPort,
-            streamId, tp->termName);
+    fprintf(npuHaspLog, "Port %02x: connect %s stream %d (%.7s)\n", pcbp->claPort,
+            npuHaspDevTypeToStr(deviceType), streamId, tp->termName);
 #endif
 
     if (pcbp->connFd <= 0)
         {
-        npuSvmSendDiscRequest(tp);
+        svmSendDiscRequest[netDevice->type](tp);
 #if DEBUG
         fprintf(npuHaspLog, "Port %02x: no network connection, disconnect stream %d (%.7s)\n",
                 pcbp->claPort, streamId, tp->termName);
@@ -2093,7 +2175,7 @@ void npuHaspNotifyTermConnect(Tcb *tp)
             fprintf(npuHaspLog, "Port %02x: attempt to initialize stream for invalid device type %u\n",
                     pcbp->claPort, deviceType);
 #endif
-            npuSvmSendDiscRequest(tp);
+            svmSendDiscRequest[netDevice->type](tp);
             break;
             }
         }
@@ -2103,7 +2185,7 @@ void npuHaspNotifyTermConnect(Tcb *tp)
         fprintf(npuHaspLog, "Port %02x: attempt to initialize invalid stream id %u\n",
                 pcbp->claPort, streamId);
 #endif
-        npuSvmSendDiscRequest(tp);
+        svmSendDiscRequest[netDevice->type](tp);
         }
     if (scbp != NULL)
         {
@@ -2143,7 +2225,7 @@ void npuHaspNotifyTermDisconnect(Tcb *tp)
                 fprintf(npuHaspLog, "Port %02x: disconnect stream %d (%.7s)\n", pcbp->claPort,
                         tp2->streamId, tp2->termName);
 #endif
-                npuSvmSendDiscRequest(tp2);
+                svmSendDiscRequest[netDevice->type](tp2);
                 }
             tp2 = pcbp->controls.hasp.printStreams[i].tp;
             if (tp2 != NULL)
@@ -2152,7 +2234,7 @@ void npuHaspNotifyTermDisconnect(Tcb *tp)
                 fprintf(npuHaspLog, "Port %02x: disconnect stream %d (%.7s)\n", pcbp->claPort,
                         tp2->streamId, tp2->termName);
 #endif
-                npuSvmSendDiscRequest(tp2);
+                svmSendDiscRequest[netDevice->type](tp2);
                 }
             tp2 = pcbp->controls.hasp.punchStreams[i].tp;
             if (tp2 != NULL)
@@ -2161,7 +2243,7 @@ void npuHaspNotifyTermDisconnect(Tcb *tp)
                 fprintf(npuHaspLog, "Port %02x: disconnect stream %d (%.7s)\n", pcbp->claPort,
                         tp2->streamId, tp2->termName);
 #endif
-                npuSvmSendDiscRequest(tp2);
+                svmSendDiscRequest[netDevice->type](tp2);
                 }
             }
         }
@@ -2475,7 +2557,7 @@ static void npuHaspCloseConnection(Pcb *pcbp)
 #endif
     if (pcbp->controls.hasp.consoleStream.tp != NULL)
         {
-        npuSvmSendDiscRequest(pcbp->controls.hasp.consoleStream.tp);
+        svmSendDiscRequest[netDevice->type](pcbp->controls.hasp.consoleStream.tp);
         }
     else
         {
@@ -3021,9 +3103,12 @@ static int npuHaspFlushPruPrePrintFragment(Tcb *tp)
 **------------------------------------------------------------------------*/
 static void npuHaspFlushUplineData(Scb *scbp, bool isEof)
     {
+    u8   blockType;
+    u8   dbc;
     int  i;
     bool isEoi;
     bool isEor;
+    u8   level;
     Ncb  *ncbp;
     int  numBytes;
     int  recordLength;
@@ -3044,12 +3129,10 @@ static void npuHaspFlushUplineData(Scb *scbp, bool isEof)
                 recordLength -= 1;
                 }
             *tp->inBufPtr++ = ChrUS;
-            numBytes        = (int)(tp->inBufPtr - tp->inBuf);
             }
         else if (scbp->isDiscardingRecords)
             {
             tp->inBufPtr = tp->inBufStart;
-            numBytes     = (int)(tp->inBufPtr - tp->inBuf);
             }
         else // card reader input is PRU format
             {
@@ -3074,9 +3157,21 @@ static void npuHaspFlushUplineData(Scb *scbp, bool isEof)
             //
             //  If record is "/*EOR", then write end-of-record
             //
-            if ((recordLength == sizeof(dcEor)) && (memcmp(tp->inBufStart, dcEor, sizeof(dcEor)) == 0))
+            if ((recordLength >= (int)sizeof(dcEor)) && (memcmp(tp->inBufStart, dcEor, sizeof(dcEor)) == 0))
                 {
-                isEor        = TRUE;
+                isEor = TRUE;
+                level = 0;
+                //
+                //  If record is "/*EOR[b][b]", then assume octal file level number
+                //
+                if (recordLength > (int)sizeof(dcEor))
+                    {
+                    level += *(tp->inBufStart + 5) - 033;
+                    if (recordLength > (int)sizeof(dcEor) + 1)
+                        {
+                        level = (u8)(level << 3) + (*(tp->inBufStart + 6) - 033);
+                        }
+                    }
                 tp->inBufPtr = tp->inBufStart;
                 }
             //
@@ -3132,61 +3227,69 @@ static void npuHaspFlushUplineData(Scb *scbp, bool isEof)
     **  If end of record, end of information, or buffer threshold reached,
     **  send staged records upline.
     */
-    if (isEof || isEor || (numBytes >= InBufThreshold))
+    if (isEof || isEor || (numBytes >= haspUplineThreshold))
         {
-        isEoi = FALSE;
+        blockType = BtHTMSG;
+        dbc       = 0;
+        isEoi     = FALSE;
         if (ncbp->connType == ConnTypeHasp)
             {
-            if (tp->deviceType == DtCONSOLE)
+            if (tp->deviceType != DtCONSOLE)
                 {
-                tp->inBuf[BlkOffDbc] = 0;
-                }
-            else
-                {
-                if (numBytes > InBufThreshold)
+                if (numBytes >= haspUplineThreshold)
                     {
-                    tp->inBuf[BlkOffDbc]   = DbcPRU;
-                    tp->inBuf[BlkOffBTBSN] = (u8)((tp->uplineBsn << BlkShiftBSN) | BtHTMSG);
-                    npuHaspSendUplineData(tp, tp->inBuf, InBufThreshold);
-                    npuTipInputReset(tp);
-                    numBytes -= InBufThreshold;
-                    memcpy(tp->inBuf + HaspPduHdrLen, tp->inBuf + InBufThreshold, numBytes);
-                    numBytes      += HaspPduHdrLen;
+                    (sendUplineData[netDevice->type])(tp, tp->inBuf, haspUplineThreshold,
+                        (netDevice->type == NPU_CCI) ? BtHTBLK : BtHTMSG, DbcPRU, 0);
+                    numBytes -= haspUplineThreshold;
+                    memcpy(tp->inBuf + haspPduHdrLen, tp->inBuf + haspUplineThreshold, numBytes);
+                    numBytes      += haspPduHdrLen;
                     tp->inBufPtr   = tp->inBuf + numBytes;
                     tp->inBufStart = tp->inBufPtr;
-                    if ((isEof == FALSE) && (isEor == FALSE))
+                    if (isEof == FALSE && isEor == FALSE)
                         {
+                        npuHaspTransmitQueuedBlocks(tp);
                         return;
                         }
                     }
                 if (isEof)
                     {
-                    tp->inBuf[BlkOffDbc] = DbcPRU | DbcEOI;
+                    dbc   = DbcPRU | DbcEOI;
                     isEoi = TRUE;
                     }
                 else if (isEor)
                     {
-                    tp->inBuf[BlkOffDbc] = DbcPRU | DbcEOR;
+                    dbc = DbcPRU | DbcEOR;
                     }
                 else
                     {
-                    tp->inBuf[BlkOffDbc] = DbcPRU;
+                    blockType = BtHTBLK;
+                    dbc       = DbcPRU;
                     }
                 }
-            tp->inBuf[BlkOffBTBSN] = (u8)((tp->uplineBsn << BlkShiftBSN) | BtHTMSG);
             }
         else // ConnTypeRevHasp
             {
-            tp->inBuf[BlkOffBTBSN] = (u8)((tp->uplineBsn << BlkShiftBSN) | (isEof ? BtHTMSG : BtHTBLK));
-            tp->inBuf[BlkOffDbc]   = DbcTransparent;
+            blockType = isEof ? BtHTMSG : BtHTBLK;
+            dbc       = DbcTransparent;
             }
-        npuHaspSendUplineData(tp, tp->inBuf, numBytes);
-        npuTipInputReset(tp);
+        (sendUplineData[netDevice->type])(tp, tp->inBuf, numBytes, blockType, dbc, level);
         if (isEoi)
             {
-            npuHaspSendUplineEoiAcctg(tp, SfcEOI);
-            npuHaspSendUplineEOS(tp);
+            if (netDevice->type != NPU_CCI)
+                {
+                npuHaspSendUplineEoiAcctg(tp, SfcEOI);
+                npuHaspSendUplineEOS(tp);
+                }
+            else
+                {
+                scbp->isDiscardingRecords = FALSE;
+                }
+            scbp->recordCount           = 0;
+            scbp->lastSRCB              = 0;
+            scbp->pruFragmentSize       = 0;
+            scbp->isPruFragmentComplete = tp->deviceType == DtLP;
             }
+        npuHaspTransmitQueuedBlocks(tp);
         }
     }
 
@@ -3490,12 +3593,12 @@ static bool npuHaspSendDownlineData(Tcb *tp)
                 {
                 tp->scbp->state = StHaspStreamWaitPTI;
                 }
-            else if (bp->blockSeqNo != 0)
+            else if (bp->doAckBsn)
                 {
-                npuTipNotifySent(tp, bp->blockSeqNo);
+                tipNotifySent[netDevice->type](tp, bp->blockSeqNo);
                 if (((bp->blockSeqNo & BlkMaskBT) == BtHTMSG) && (tp->deviceType != DtCONSOLE))
                     {
-                    if (tp->tipType == TtHASP)
+                    if (tp->tipType == TtHASP && netDevice->type != NPU_CCI)
                         {
                         npuHaspSendUplineEoiAcctg(tp, SfcEOI);
                         tp->scbp->state = (tp->scbp->state == StHaspStreamWaitAcctng)
@@ -3724,25 +3827,59 @@ static void npuHaspSendSignonRecord(Tcb *tp, u8 *data, int len)
     }
 
 /*--------------------------------------------------------------------------
+**  Purpose:        Send an upline command
+**
+**  Parameters:     Name        Description.
+**                  tp          TCB pointer
+**                  cmd         pointer to buffer containing command
+**                  len         length of buffer
+**
+**  Returns:        Nothing.
+**
+**------------------------------------------------------------------------*/
+static void npuHaspSendUplineCmd(Tcb *tp, u8 *cmd, int len)
+    {
+    NpuBuffer *bp;
+
+    cmd[BlkOffDN]    = netDevice->couplerNode;
+    cmd[BlkOffSN]    = netDevice->npuNode;
+    cmd[BlkOffCN]    = tp->cn;
+    cmd[BlkOffBTBSN] = (u8)(BtHTCMD | (tp->uplineBsn++ << BlkShiftBSN));
+    if (tp->uplineBsn >= 8)
+        {
+        tp->uplineBsn = 1;
+        }
+    bp           = npuBipBufGet();
+    bp->numBytes = (u16)len;
+    memcpy(bp->data, cmd, bp->numBytes);
+    npuBipQueueAppend(bp, &tp->scbp->uplineQ);
+    }
+
+/*--------------------------------------------------------------------------
 **  Purpose:        Allocate a block and send or queue it upline.
 **
 **  Parameters:     Name        Description.
 **                  tp          TCB pointer
 **                  data        Pointer to the data (block format)
 **                  len         Length of the data
+**                  blockType   block type (BtHTBLK or BtHTMSG)
+**                  dbc         data block clarifier
+**                  level       file level on EOR
 **
 **  Returns:        Nothing.
 **
 **------------------------------------------------------------------------*/
-static void npuHaspSendUplineData(Tcb *tp, u8 *data, int len)
+static void npuHaspSendUplineData(Tcb *tp, u8 *data, int len, u8 blockType, u8 dbc, u8 level)
     {
     NpuBuffer *bp;
 
     bp           = npuBipBufGet();
     bp->numBytes = (u16)len;
     memcpy(bp->data, data, bp->numBytes);
+    bp->data[BlkOffDbc]   = dbc;
+    bp->data[BlkOffBTBSN] = (u8)((tp->uplineBsn << BlkShiftBSN) | blockType);
     npuBipQueueAppend(bp, &tp->scbp->uplineQ);
-    npuHaspTransmitQueuedBlocks(tp);
+    npuTipInputReset(tp);
     }
 
 /*--------------------------------------------------------------------------
@@ -3758,27 +3895,13 @@ static void npuHaspSendUplineData(Tcb *tp, u8 *data, int len)
 static void npuHaspSendUplineEoiAcctg(Tcb *tp, u8 sfc)
     {
     u8  command[BlkOffP5 + 1];
-    Scb *scbp;
 
-    command[BlkOffDN]    = netDevice->couplerNode;
-    command[BlkOffSN]    = netDevice->npuNode;
-    command[BlkOffCN]    = tp->cn;
-    command[BlkOffBTBSN] = (u8)(BtHTCMD | (tp->uplineBsn++ << BlkShiftBSN));
-    command[BlkOffPfc]   = PfcAD;
-    command[BlkOffSfc]   = sfc;
-    if (tp->uplineBsn >= 8)
-        {
-        tp->uplineBsn = 1;
-        }
-    command[BlkOffP3] = (tp->scbp->recordCount >> 16) & 0xff;
-    command[BlkOffP4] = (tp->scbp->recordCount >> 8) & 0xff;
-    command[BlkOffP5] = tp->scbp->recordCount & 0xff;
-    npuHaspSendUplineData(tp, command, sizeof(command));
-    scbp = tp->scbp;
-    scbp->recordCount           = 0;
-    scbp->lastSRCB              = 0;
-    scbp->pruFragmentSize       = 0;
-    scbp->isPruFragmentComplete = tp->deviceType == DtLP;
+    command[BlkOffPfc] = PfcAD;
+    command[BlkOffSfc] = sfc;
+    command[BlkOffP3]  = (tp->scbp->recordCount >> 16) & 0xff;
+    command[BlkOffP4]  = (tp->scbp->recordCount >> 8) & 0xff;
+    command[BlkOffP5]  = tp->scbp->recordCount & 0xff;
+    npuHaspSendUplineCmd(tp, command, sizeof(command));
 #if DEBUG
     fprintf(npuHaspLog, "Port %02x: send AD/EI command to host for stream %u (%.7s)\n",
             tp->pcbp->claPort, tp->streamId, tp->termName);
@@ -3800,17 +3923,9 @@ static void npuHaspSendUplineEOS(Tcb *tp)
     {
     u8 command[BlkOffSfc + 1];
 
-    command[BlkOffDN]    = netDevice->couplerNode;
-    command[BlkOffSN]    = netDevice->npuNode;
-    command[BlkOffCN]    = tp->cn;
-    command[BlkOffBTBSN] = (u8)(BtHTCMD | (tp->uplineBsn++ << BlkShiftBSN));
-    command[BlkOffPfc]   = PfcIS;
-    command[BlkOffSfc]   = SfcES;
-    if (tp->uplineBsn >= 8)
-        {
-        tp->uplineBsn = 1;
-        }
-    npuHaspSendUplineData(tp, command, sizeof(command));
+    command[BlkOffPfc] = PfcIS;
+    command[BlkOffSfc] = SfcES;
+    npuHaspSendUplineCmd(tp, command, sizeof(command));
 #if DEBUG
     fprintf(npuHaspLog, "Port %02x: send end of stream command to host for stream %u (%.7s)\n",
             tp->pcbp->claPort, tp->streamId, tp->termName);
@@ -4068,7 +4183,7 @@ static int npuHaspSend(Pcb *pcbp, u8 *data, int len)
         pcbp->controls.hasp.recvDeadline = getMilliseconds() + RecvTimeout;
 #if DEBUG
         fprintf(npuHaspLog, "Port %02x: sent to terminal\n", pcbp->claPort);
-        npuHaspLogBytes(data, n, EBCDIC);
+        npuHaspLogBytes(data, (int)n, EBCDIC);
         npuHaspLogFlush();
         }
     else
@@ -4083,6 +4198,27 @@ static int npuHaspSend(Pcb *pcbp, u8 *data, int len)
     }
 
 #if DEBUG
+/*--------------------------------------------------------------------------
+**  Purpose:        Translate a device type to a string representation
+**
+**  Parameters:     Name        Description.
+**                  devType     the device type
+**
+**  Returns:        string representation
+**
+**------------------------------------------------------------------------*/
+static char *npuHaspDevTypeToStr(u8 devType)
+    {
+    switch (devType)
+        {
+    case DtCONSOLE: return "CONSOLE";
+    case DtCR:      return "CR";
+    case DtLP:      return "LP";
+    case DtCP:      return "CP";
+    case DtPLOTTER: return "PL";
+    default:        return "Unknown";
+        }
+    }
 
 /*--------------------------------------------------------------------------
 **  Purpose:        Flush incomplete data line

@@ -41,6 +41,11 @@ HDRS    =   const.h                 \
             types.h
 
 OBJS    =   bdp180.o                \
+            cci_async.o             \
+            cci_hasp.o              \
+            cci_hip.o               \
+            cci_svm.o               \
+            cci_tip.o               \
             cdcnet.o                \
             channel.o               \
             charset.o               \
@@ -89,10 +94,6 @@ OBJS    =   bdp180.o                \
             npu_nje.o               \
             npu_svm.o               \
             npu_tip.o               \
-            cci_hip.o               \
-            cci_svm.o               \
-            cci_tip.o               \
-            cci_async.o             \
             operator.o              \
             pp.o                    \
             rtc.o                   \

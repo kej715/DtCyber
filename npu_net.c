@@ -448,7 +448,7 @@ void npuNetInit()
 
     FD_ZERO(&netDevice->listenFds);
 
-#if DEBUG >= 2
+#if DEBUG > 1
     logDtError(LogErrorLocation, "npuNetInit: Number of Ncbs to check: %d\n", netDevice->numNcbs);
     for (i = 0; i < netDevice->numNcbs; i++)
         {
@@ -464,7 +464,7 @@ void npuNetInit()
     for (i = 0; i < netDevice->numNcbs; i++)
         {
         ncbp = &netDevice->ncbs[i];
-#if DEBUG >= 2
+#if DEBUG > 1
         logDtError(LogErrorLocation, "npuNetInit: Checking Ncb %d, type %d, port %d\n", i, ncbp->connType, ncbp->tcpPort);
 #endif
         switch (ncbp->connType)
@@ -666,10 +666,10 @@ void npuNetQueueAck(Tcb *tp, u8 blockSeqNo)
 
     /*
     **  Try to use the last pending buffer unless it carries a sequence number
-    **  which must be acknowledged. If there is none, get a new one and queue it.
+    **  that must be acknowledged. If there is none, get a new one and queue it.
     */
     bp = npuBipQueueGetLast(&tp->outputQ);
-    if ((bp == NULL) || (bp->blockSeqNo != 0))
+    if (bp == NULL || bp->doAckBsn)
         {
         bp = npuBipBufGet();
         npuBipQueueAppend(bp, &tp->outputQ);
@@ -677,6 +677,7 @@ void npuNetQueueAck(Tcb *tp, u8 blockSeqNo)
     if (bp != NULL)
         {
         bp->blockSeqNo = blockSeqNo;
+        bp->doAckBsn   = TRUE;
         }
 
     /*
@@ -1254,7 +1255,7 @@ static bool npuNetCreateListeningSocket(Ncb *ncbp)
         }
     ncbp->lstnFd = sd;
 
-#if DEBUG >= 2
+#if DEBUG > 1
     logDtError(LogErrorLocation, "Created listener for port %d\n", ncbp->tcpPort);
 #endif
 
@@ -1431,10 +1432,10 @@ void npuNetQueueOutput(Tcb *tp, u8 *data, int len)
 
     /*
     **  Try to use the last pending buffer unless it carries a sequence number
-    **  which must be acknowledged. If there is none, get a new one and queue it.
+    **  that must be acknowledged. If there is none, get a new one and queue it.
     */
     bp = npuBipQueueGetLast(&tp->outputQ);
-    if ((bp == NULL) || (bp->blockSeqNo != 0))
+    if (bp == NULL || bp->doAckBsn)
         {
         bp = npuBipBufGet();
         npuBipQueueAppend(bp, &tp->outputQ);

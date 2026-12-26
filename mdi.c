@@ -387,60 +387,6 @@ void mdiInit(u8 eqNo, u8 unitNo, u8 channelNo, char *deviceName)
     mdiCreateThread(netDevice);
     }
 
-/*--------------------------------------------------------------------------
-**  Purpose:        Initiate trasnfer of downline block.
-**
-**  Parameters:     Name        Description.
-**                  bp          pointer to NPU buffer.
-**
-**  Returns:        TRUE if block can be accepted, FALSE otherwise.
-**
-**------------------------------------------------------------------------*/
-bool mdiHipStartDownlineTransfer(NpuBuffer *bp)
-    {
-    if (netDevice->downlineData.isReady == FALSE || netDevice->downlineData.numBytes < 1 || bp == NULL)
-        {
-#if DEBUG
-        if (bp != NULL)
-            {
-            fprintf(netDevice->log, "\nDownline block rejected, CN=%02X, BT=%02X, PDU size=%d, downline ready %s\n", netDevice->downlineData.data[BlkOffCN],
-                netDevice->downlineData.data[BlkOffBTBSN] & BlkMaskBT, netDevice->downlineData.numBytes, netDevice->downlineData.isReady ? "TRUE" : "FALSE");
-            traceStack(netDevice->log);
-            }
-#endif
-        return FALSE;
-        }
-
-    return TRUE;
-    }
-
-/*--------------------------------------------------------------------------
-**  Purpose:        Initiate transfer of upline block.
-**
-**  Parameters:     Name        Description.
-**                  bp          pointer to NPU buffer.
-**
-**  Returns:        TRUE if block can be accepted, FALSE otherwise.
-**
-**------------------------------------------------------------------------*/
-bool mdiHipStartUplineTransfer(NpuBuffer *bp)
-    {
-    if (netDevice->uplineData.isReady || bp == NULL)
-        {
-#if DEBUG
-        if (bp != NULL)
-            {
-            fprintf(netDevice->log, "\nUpline block rejected, CN=%02X, BT=%02X, PDU size=%d, upline ready %s\n", bp->data[BlkOffCN],
-                bp->data[BlkOffBTBSN] & BlkMaskBT, bp->numBytes, netDevice->uplineData.isReady ? "TRUE" : "FALSE");
-            traceStack(netDevice->log);
-            }
-#endif
-        return FALSE;
-        }
-
-    return TRUE;
-    }
-
 /*
  **--------------------------------------------------------------------------
  **
@@ -629,7 +575,6 @@ static void *mdiThread(void *param)
             byte           = bp->data[BlkOffBTBSN];
             blockType      = byte & BlkMaskBT;
             prio           = (byte >> BlkShiftPRIO) & BlkMaskPRIO;
-            bp->blockSeqNo = (byte >> BlkShiftBSN) & BlkMaskBSN;
             if ((blockType == BtHTCMD) && (bp->data[BlkOffCN] == 0))
                 {
                 if (bp->data[BlkOffPfc] == 0x01) // Link regulation

@@ -1,6 +1,7 @@
 /*--------------------------------------------------------------------------
 **
-**  Copyright (c) 2003-2023, Tom Hunter, Paul Koning, Joachim Siebold
+**  Copyright (c) 2003-2026, Tom Hunter, Paul Koning, Joachim Siebold,
+**                           Kevin Jordan
 **
 **  Name: cci_async.c
 **
@@ -117,14 +118,17 @@ static thread_local FILE *cciLog;
 **------------------------------------------------------------------------*/
 void cciAsyncProcessDownlineData(Tcb *tp, NpuBuffer *bp, bool last)
     {
-    u8  *blk = bp->data + BlkOffData;
-    int len  = bp->numBytes - BlkOffData;
+    u8  *blk;
     u8  dbc;
     u8  i;
+    int len;
 
 #if DEBUG
     cciAsyncInitLog();
 #endif
+
+    blk = bp->data + BlkOffData;
+    len = bp->numBytes - BlkOffData;
 
     /*
     **  Extract Data Block Clarifier settings.
@@ -189,6 +193,11 @@ void cciAsyncProcessDownlineData(Tcb *tp, NpuBuffer *bp, bool last)
     **  Process data.
     */
     npuNetSend(tp, blk, len);
+
+    /*
+    **  Send acknowledgement upline.
+    */
+    npuNetQueueAck(tp, (u8)(bp->data[BlkOffBTBSN] & (BlkMaskBSN << BlkShiftBSN)));
     }
 
 /*--------------------------------------------------------------------------
