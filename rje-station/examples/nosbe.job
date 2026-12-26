@@ -1,0 +1,21 @@
+FIB,T0.
+COMMENT. EXAMPLE NOS/BE JOB
+FTN.
+LGO.
+~eor
+      PROGRAM FIB(OUTPUT, TAPE1=OUTPUT)
+C
+C     CALCULATE THE FIRST 10 FIBONACCI NUMBERS
+C
+      I1 = 0
+      I2 = 1
+
+      DO 20 N = 1, 10
+        WRITE(1, 10) N, I2
+10      FORMAT(1X, I4, 2H: , I4)
+        I3 = I1 + I2
+        I1 = I2
+        I2 = I3
+20    CONTINUE
+      END
+~eoi
