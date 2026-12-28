@@ -38,6 +38,7 @@ const mfTypeTable = {
   NJEF:    "NOS2",
   NJE38:   "MVS",
   NOS:     "NOS2",
+  NOSBE:   "NOS/BE",
   PRIME:   "PRIME",
   RSCS:    "VM/CMS"
 };
@@ -51,7 +52,7 @@ const getMfType = node => {
     mfType = "NOS2";
   }
   else if (node.type === "TLF") {
-    mfType = mfTypeTable[node.spooler];
+    mfType = node.mfType;
   }
   return (typeof mfType !== "undefined") ? mfType : "UNKNOWN";
 };

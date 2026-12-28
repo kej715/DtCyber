@@ -20,11 +20,13 @@ const topology    = utilities.getTlfTopology(dtc);
 const nodeNames = Object.keys(topology).sort();
 
 //
-// Generate the source for the TLF configuration file.
+// Generate the source for the TLF configuration file
+// and, possibly, an XEQFILE.
 //
-let tcfSource     = [
+let tcfSource = [
   `TCFM${mid}.`
 ];
+let xeqFile = [];
 
 // Generate LIDS section
 tcfSource = tcfSource.concat([
@@ -33,7 +35,7 @@ tcfSource = tcfSource.concat([
 for (const name of nodeNames) {
   let node = topology[name];
   tcfSource = tcfSource.concat([
-    `${node.lid}=${node.spooler},${node.skipCount},HFRI,HFJC.`
+    `${node.lid}=${node.hostType},${node.skipCount},${node.hflags}.`
   ]);
 }
 
@@ -41,11 +43,20 @@ for (const name of nodeNames) {
 tcfSource = tcfSource.concat([
   "LINES."
 ]);
+let lineIndex = 1;
 for (const name of nodeNames) {
   let node = topology[name];
   tcfSource = tcfSource.concat([
-    `CO${toHex(node.netDevice.npuNode)}P${toHex(node.firstClaPort)}=${node.spooler},${node.remoteId},${node.password},,,,${node.lid}.`
+    `CO${toHex(node.netDevice.npuNode)}P${toHex(node.firstClaPort)}=${node.spoolerName},${node.remoteId},${node.password},,,,${node.lid}.`
   ]);
+  if (node.spoolerName == "INTERCOM5") {
+    xeqFile = xeqFile.concat([
+      `LN${String(lineIndex).padStart(2, "0")}\n` +
+      "ON\n" +
+      "READ\n"
+    ]);
+  }
+  lineIndex += 1;
 }
 
 tcfSource = tcfSource.concat([
@@ -61,9 +72,10 @@ dtc.connect()
     return dtc.say("Create/update TLF configuration file ...")
     .then(() => {
       let job = [
-        "$COPY,INPUT,TCFSRC.",
+        "$COPYBR,INPUT,TCFSRC.",
         "$REPLACE,TCFSRC.",
-        "$PERMIT,TCFSRC,INSTALL=W."
+        "$PERMIT,TCFSRC,INSTALL=W.",
+        "$PURGE,XEQFILE/NA.",
       ];
       const options = {
         jobname:  "TCFSRC",
@@ -71,6 +83,14 @@ dtc.connect()
         password: utilities.getPropertyValue(customProps, "PASSWORDS", "NETADMN", "NETADMN"),
         data:     tcfSource.join("\n")
       };
+      if (xeqFile.length > 0) {
+        job = job.concat([
+          "$COPY,INPUT,XEQFILE.",
+          "$SAVE,XEQFILE.",
+          "$PERMIT,XEQFILE,INSTALL=W."
+        ]);
+        options.data += "~eor\n" + xeqFile.join("~eor\n");
+      }
       return dtc.createJobWithOutput(12, 4, job, options);
     })
   }

@@ -675,8 +675,7 @@ const utilities = {
         );
         break;
 
-      case "TLFNODE": // tlfNode=<name>,<lid>,<spooler>,<addr>
-          //    [,R<remote-id>][,P<password>][,B<block-size>]
+      case "TLFNODE": // tlfNode=<name>,<lid>,<spooler>,<addr>[,R<remote-id>][,P<password>][,B<block-size>]
         if (params.length < 4) {
           throw new Error(`${key} definition in NETWORK section of site.cfg has too few parameters`);
         }
@@ -1048,19 +1047,38 @@ const utilities = {
 
   tlfSpoolerTypes: {
     JES2: {
+      hostType: "JES2",
       mfType: "MVS",
+      spoolerName: "JES2",
+      hflags: "HFRI,HFJC",
       skipCount: 2
     },
     NOS: {
+      hostType: "NOS",
       mfType: "NOS2",
+      spoolerName: "RBF",
+      hflags: "HFRI",
       skipCount: 2
     },
+    NOSBE: {
+      hostType: "NOS/BE",
+      mfType: "NOS/BE",
+      spoolerName: "INTERCOM5",
+      hflags: "HFRI",
+      skipCount: 1
+    },
     PRIME: {
+      hostType: "PRIME",
       mfType: "PRIME",
+      spoolerName: "PRIME",
+      hflags: "HFRI,HFJC",
       skipCount: 0
     },
     RSCS: {
+      hostType: "RSCS",
       mfType: "VM/CMS",
+      spoolerName: "RSCS",
+      hflags: "HFRI,HFJC",
       skipCount: 2
     }
   },
