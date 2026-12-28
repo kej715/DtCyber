@@ -244,6 +244,7 @@
   <ItemGroup>
     <ClCompile Include="bdp180.c" />
     <ClCompile Include="cci_async.c" />
+    <ClCompile Include="cci_hasp.c" />
     <ClCompile Include="cci_hip.c" />
     <ClCompile Include="cci_svm.c" />
     <ClCompile Include="cci_tip.c" />

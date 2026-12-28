@@ -208,6 +208,9 @@
     <ClCompile Include="cci_async.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="cci_hasp.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="cci_hip.c">
       <Filter>Source Files</Filter>
     </ClCompile>
