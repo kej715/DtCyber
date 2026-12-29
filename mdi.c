@@ -463,6 +463,7 @@ static void *mdiThread(void *param)
     ChIoBuffer  *bp;
     u8          byte;
     u8          id;
+    bool        isBusy;
     MdiParam    *mdi;
     u8          prio;
 
@@ -495,6 +496,7 @@ static void *mdiThread(void *param)
 
     for (;;)
         {
+        isBusy = FALSE;
         if (netDevice->doReset)
             {
             /*
@@ -524,6 +526,7 @@ static void *mdiThread(void *param)
             mdiLogFlush(netDevice->log, mdi);
             fputs("\n    ", netDevice->log);
 #endif
+            isBusy = TRUE;
             switch (mdi->hipRequest)
                 {
             case HipReqNotifyUpline:
@@ -561,6 +564,7 @@ static void *mdiThread(void *param)
         if (netDevice->uplineData.isReady == FALSE)
             {
             npuBipTryUplineBlock();
+            isBusy = isBusy || netDevice->uplineData.isReady;
             }
 
         /*
@@ -571,6 +575,7 @@ static void *mdiThread(void *param)
 #if DEBUG
             fputs("\n    ", netDevice->log);
 #endif
+            isBusy         = TRUE;
             bp             = &netDevice->downlineData;
             byte           = bp->data[BlkOffBTBSN];
             blockType      = byte & BlkMaskBT;
@@ -612,6 +617,10 @@ static void *mdiThread(void *param)
         if (netDevice->cdcnetNode != 0)
             {
             cdcnetCheckStatus();
+            }
+        if (idle && isBusy == FALSE && npuBipIsBusy() == FALSE)
+            {
+            sleepUsec(idleTime);
             }
         }
 

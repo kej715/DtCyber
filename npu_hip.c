@@ -428,6 +428,7 @@ static void *npuThread(void *param)
     ChIoBuffer  *bp;
     u8          byte;
     u8          id;
+    bool        isBusy;
     NpuParam    *npu;
     u8          prio;
 
@@ -460,6 +461,7 @@ static void *npuThread(void *param)
 
     for (;;)
         {
+        isBusy = FALSE;
         if (netDevice->doReset)
             {
             /*
@@ -497,6 +499,7 @@ static void *npuThread(void *param)
 #if DEBUG
             fputs("\n    ", netDevice->log);
 #endif
+            isBusy         = TRUE;
             bp             = &netDevice->downlineData;
             byte           = bp->data[BlkOffBTBSN];
             blockType      = byte & BlkMaskBT;
@@ -539,6 +542,7 @@ static void *npuThread(void *param)
             npuLogFlush(netDevice->log, npu);
             fputs("\n    ", netDevice->log);
 #endif
+            isBusy = TRUE;
             switch (npu->hipRequest)
                 {
             case HipReqNotifyUpline:
@@ -563,6 +567,7 @@ static void *npuThread(void *param)
         if (netDevice->uplineData.isReady == FALSE)
             {
             npuBipTryUplineBlock();
+            isBusy = isBusy || netDevice->uplineData.isReady;
             }
 
         /*
@@ -570,6 +575,11 @@ static void *npuThread(void *param)
         */
         npuNetCheckConnections();
         npuNetCheckStatus();
+
+        if (idle && isBusy == FALSE && npuBipIsBusy() == FALSE)
+            {
+            sleepUsec(idleTime);
+            }
         }
 
 #if !defined(_WIN32)

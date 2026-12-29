@@ -309,7 +309,7 @@ void idleThrottle(Cpu170Context *ctx)
                 ctx->idleCycles = 0;
                 if (ctx->id == 0)
                     {
-                    if (idleCheckBusy() || npuBipIsBusy() || (rtcClockIsCurrent == FALSE))
+                    if (idleCheckBusy() || rtcClockIsCurrent == FALSE)
                         {
                         return;
                         }

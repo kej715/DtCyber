@@ -413,6 +413,7 @@ static void *cciThread(void *param)
 #endif
     {
     CciParam *cci;
+    bool     isBusy;
     u8       orderCode;
 
     /*
@@ -454,6 +455,7 @@ static void *cciThread(void *param)
 
     for (;;)
         {
+        isBusy = FALSE;
         if (netDevice->doReset)
             {
             /*
@@ -483,6 +485,7 @@ static void *cciThread(void *param)
         */
         if (netDevice->downlineData.isReady)
             {
+            isBusy    = TRUE;
             orderCode = cci->regOrder >> OrdShiftType;
             switch (orderCode)
                 {
@@ -511,6 +514,7 @@ static void *cciThread(void *param)
         */
         if (cci->hipRequest != HipReqNone)
             {
+            isBusy = TRUE;
             switch (cci->hipRequest)
                 {
             case HipReqInitResponse:
@@ -541,6 +545,7 @@ static void *cciThread(void *param)
         if (netDevice->uplineData.isReady == FALSE)
             {
             npuBipTryUplineBlock();
+            isBusy = isBusy || netDevice->uplineData.isReady;
             }
 
         /*
@@ -548,6 +553,11 @@ static void *cciThread(void *param)
         */
         npuNetCheckConnections();
         npuNetCheckStatus();
+
+        if (idle && isBusy == FALSE && npuBipIsBusy() == FALSE)
+            {
+            sleepUsec(idleTime);
+            }
         }
 
 #if !defined(_WIN32)
