@@ -86,6 +86,13 @@
     "link": "NCCMAX",
     "lid": "M01"
   },
+  "NJEHUB": {
+    "desc": "MikeG's VM/CMS node",
+    "os": "VM/CMS 6.0",
+    "software": "RSCS",
+    "mailer": "MAILER@NJEHUB",
+    "link": "DEARN"
+  },
   "NOSTH1": {
     "desc": "Nick Glazzard's node",
     "os": "NOS 2.8.7",
@@ -97,199 +104,199 @@
     "os": "VM/370",
     "software": "RSCS",
     "desc": "10-Oct-2019 12:00:00",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "ALIJKU12":{
     "os": "VM/370",
     "software": "RSCS",
     "desc": "Austria",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "ALIJKU14":{
     "os": "VM/370",
     "software": "RSCS",
     "desc": "Austria",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "ALIJKU15":{
     "os": "VM/370",
     "software": "RSCS",
     "desc": "Austria",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "ALIJKU21":{
     "os": "VM/370",
     "software": "RSCS",
     "desc": "Austria",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "ALIJKU65":{
     "os": "VM/370",
     "software": "RSCS",
     "desc": "Austria",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "ARCHVM":{
     "os": "VM/370",
     "software": "RSCS",
     "desc": "Craig, NC",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "AUSSIE2":{
     "os": "Sinenomine NJE",
     "software": "Unknown",
     "desc": "Marist, NY",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "BEARN":{
     "os": "VM/370r5",
     "software": "RSCS",
     "desc": "Berlin, Germany",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "BILHA":{
     "os": "VAX/VMS 5.0",
     "software": "JNET",
     "desc": "Chicago, IL",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "BTP":{
     "os": "openVMS 8.4",
     "software": "JNET",
     "desc": "Dublin, Ireland",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "CEARN":{
     "os": "VM/370r5",
     "software": "RSCS",
     "desc": "Zurich, Switzerland",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "CHPDR":{
     "os": "Linux",
     "software": "FUNETNJE",
     "desc": "Stockholdm, Sweden",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "CHZETH3C":{
     "os": "Linux",
     "software": "FUNETNJE",
     "desc": "Zurich",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "CLOUDY":{
     "os": "OpenVMS 7.3",
     "software": "JNET",
     "desc": "Germantown, MD",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "DEARN":{
     "os": "VM/370r5",
     "software": "RSCS",
     "desc": "Berlin, Germany",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "DEBEMVS1":{
     "os": "MVS 3.8j",
     "software": "NJE38",
     "desc": "Berlin, Germany",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "DESWAMVS":{
     "os": "MVS 3.8 NJE38",
     "software": "NJE38",
     "desc": "Germany",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "DMUPEJ3A":{
     "os": "VM/370r5",
     "software": "RSCS",
     "desc": "Munich, Germany",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "DMUPEJ3B":{
     "os": "VM/370r5",
     "software": "RSCS",
     "desc": "Munich, Germany",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "DRNBRX3":{
     "os": "VM/370r5",
     "software": "RSCS",
     "desc": "Berlin, Germany",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "DRNMIG1A":{
     "os": "VM/370r5",
     "software": "RSCS",
     "desc": "Berlin, Germany",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "DRNMIG3A":{
     "os": "VM/370r5",
     "software": "RSCS",
     "desc": "Berlin, Germany",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "FEDACH":{
     "os": "Linux",
     "software": "FUNETNJE",
     "desc": "Germantown, MD",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "FRYJLX1":{
     "os": "Linux",
     "software": "FUNETNJE",
     "desc": "France",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "GAVMATL":{
     "os": "VM/370 R6 RSCS",
     "software": "RSCS",
     "desc": "Atlanta, GA",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "HOUCICS":{
     "os": "MVS 3.8",
     "software": "NJE38",
     "desc": "Chicago,IL",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "HOUMVS1":{
     "os": "MVS 3.8j 8505",
     "software": "NJE38",
     "desc": "Chicago, Illinois",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "HOUMVS2":{
     "os": "MVS 3.8j 8505",
     "software": "NJE38",
     "desc": "Chicago, Illinois",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "HOUSP1":{
     "os": "MVS/3.8",
     "software": "NJE38",
     "desc": "Chicago,IL",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "HOUSP2":{
     "os": "MVS/3.8",
     "software": "NJE38",
     "desc": "Chicago,IL",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "HOUVAX1":{
     "os": "openVMS 7.3",
     "software": "JNET",
     "desc": "Chicago, Illinois",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "IMPVAX":{
     "os": "OpenVMS 7.3",
     "software": "JNET",
     "desc": "Germantown, MD",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "IRLEARN":{
     "os": "VM/370",
@@ -303,7 +310,7 @@
     "os": "VM/370",
     "software": "RSCS",
     "desc": "GERMANTWON,MD",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "MOSHIX":{
     "os": "VM/370",
@@ -339,169 +346,169 @@
     "os": "VM/370",
     "software": "RSCS",
     "desc": "Iowa",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "NJEVX1":{
     "os": "OpenVMS 7.3",
     "software": "JNET",
     "desc": "Germantown, MD",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "NJEVX2":{
     "os": "OpenVMS 7.3",
     "software": "JNET",
     "desc": "Germantown, MD",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "NLGERVM":{
     "os": "VM/370",
     "software": "RSCS",
     "desc": "The Netherlands",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "NLHKX1":{
     "os": "OS/VS2 MVS 3.8 NJE38",
     "software": "Unknown",
     "desc": "The Netherlands",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "PARODLX1":{
     "os": "Linux",
     "software": "FUNETNJE",
     "desc": "Pennsilvania",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "QCOCAL":{
     "os": "OpenVMS 7.3",
     "software": "JNET",
     "desc": "Germantown, MD",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "RELAY":{
     "os": "Linux",
     "software": "FUNETNJE",
     "desc": "NYC",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "RELAYB":{
     "os": "Linux",
     "software": "FUNETNJE",
     "desc": "Chicago",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "RELAYD":{
     "os": "Sine Nomine NJE",
     "software": "Unknown",
     "desc": "Chicago",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "SAMVM1":{
     "os": "VM/370",
     "software": "RSCS",
     "desc": "Sammarish, WA",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "SELXM1":{
     "os": "Linux",
     "software": "LinuxNJE",
     "desc": "Stockholm, Sweden",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "SELXM2":{
     "os": "Linux",
     "software": "LinuxNJE",
     "desc": "Stockholm, Sweden",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "SELXM3":{
     "os": "Linux",
     "software": "LinuxNJE",
     "desc": "Stockholm, Sweden",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "SEVMM1":{
     "os": "Linux",
     "software": "LinuxNJE",
     "desc": "Stockholm, Sweden",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "TANJPVM1":{
     "os": "VM/370",
     "software": "RSCS",
     "desc": "Tokyo,Japan",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "TSTVAX":{
     "os": "OpenVMS 7.3",
     "software": "JNET",
     "desc": "Germantown, MD",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "TSVMSA":{
     "os": "VAX/VMS 7.3",
     "software": "JNET",
     "desc": "Chicago, IL",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "TSVMSA":{
     "os": "VAX/VMS 7.3",
     "software": "JNET",
     "desc": "Chicago, IL",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "TSVMST":{
     "os": "VAX/VMS 7.3",
     "software": "JNET",
     "desc": "Chicago, IL",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "TSVMST":{
     "os": "VAX/VMS 7.3",
     "software": "JNET",
     "desc": "Chicago, IL",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "TSVMSZ":{
     "os": "VAX/VMS 7.3",
     "software": "JNET",
     "desc": "Chicago, IL",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "UKCOLMVS":{
     "os": "MVS 3.8 NJE38",
     "software": "NJE38",
     "desc": "UK",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "VAXSTN":{
     "os": "OpenVMS 7.3",
     "software": "JNET",
     "desc": "Germantown, MD",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "WABMVS":{
     "os": "MVS 3.8 NJE38",
     "software": "NJE38",
     "desc": "USA",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "WABNET":{
     "os": "VM/370",
     "software": "RSCS",
     "desc": "12-Nov-2019 12:00:00",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "WABPI":{
     "os": "VM/370",
     "software": "RSCS",
     "desc": "12-Nov-2019 12:00:00",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "ZILPAH":{
     "os": "VAX/VMS 4.7",
     "software": "JNET",
     "desc": "Chicago, IL",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "ZVM72MSH":{
     "os": "VM/370",
@@ -514,18 +521,18 @@
     "os": "VM/370",
     "software": "RSCS",
     "desc": "12-Nov-2019 12:00:00",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "ZW14I":{
     "os": "VM/370",
     "software": "RSCS",
     "desc": "12-Nov-2019 12:00:00",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   },
   "ZW15":{
     "os": "VM/370 r6",
     "software": "RSCS",
     "desc": "Craig, NC",
-    "link": "ZVM72MSH"
+    "link": "IRLEARN"
   }
 }
